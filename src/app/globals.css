@@ -1,6 +1,30 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+/* Theme extensions and the HeroUI plugin still live in the JS config (Tailwind v4 compat mode). */
+@config "../../tailwind.config.mts";
+/* HeroUI component classes live in node_modules, which v4 does not scan by default. */
+@source "../../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
+/* next-themes toggles the `dark` class on <html> (attribute="class"). */
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Tailwind v3 compatibility (from the v4 upgrade guide):
+  v4 changed the default border color to currentColor and the button cursor to default.
+  Keep the v3 look until components set these explicitly.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
 
 html.dark {
   color-scheme: dark;

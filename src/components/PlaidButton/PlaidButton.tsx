@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from "react";
 import { Button, Skeleton, Tooltip } from "@heroui/react";
-import { useRouter, usePathname } from "next/navigation";
 import { useToast } from "../../hooks/useToast";
+import { useInvalidateConnectionQueries } from "@hooks/useInvalidateConnectionQueries";
 import {
   usePlaidLink,
   PlaidLinkOnSuccess,
@@ -10,7 +10,7 @@ import {
   PlaidLinkOptions,
 } from "react-plaid-link";
 import { useQuery } from "@tanstack/react-query";
-import { addAccountAction } from "app/accounts/actions";
+import { addAccountAction, refreshAccountsAction } from "app/accounts/actions";
 
 type PlaidButtonProps = {
   updateMode?: boolean;
@@ -31,8 +31,7 @@ function PlaidButton({
   className = "",
   onSuccessCallback
 }: PlaidButtonProps) {
-  const router = useRouter();
-  const pathname = usePathname();
+  const invalidateConnectionQueries = useInvalidateConnectionQueries();
   const { successToast, errorToast } = useToast();
   const [isConnecting, setIsConnecting] = useState(false);
   
@@ -69,6 +68,11 @@ function PlaidButton({
 
       try {
         if (!updateMode) {
+          // react-plaid-link 5 types publicToken as nullable (flows that create no Item).
+          if (!publicToken) {
+            errorToast("Failed to connect account");
+            return;
+          }
           const result = await addAccountAction(
             publicToken,
             metadata?.institution?.name || "Connected Institution"
@@ -76,13 +80,20 @@ function PlaidButton({
 
           if (result.success) {
             successToast("Bank account connected successfully!");
-            router.refresh();
+            invalidateConnectionQueries();
           } else {
             errorToast(result.error || "Failed to connect account");
           }
         } else {
-          successToast("Account updated successfully!");
-          router.refresh();
+          // Plaid already repaired the Item; only the cached status can still be stale.
+          const result = await refreshAccountsAction();
+          invalidateConnectionQueries();
+
+          if (result.success) {
+            successToast("Account updated successfully!");
+          } else {
+            errorToast("Account updated, but its status couldn't be refreshed. Please reload the page.");
+          }
         }
       } catch (error) {
         errorToast("Connection failed. Please try again.");
@@ -92,7 +103,7 @@ function PlaidButton({
         setIsConnecting(false);
       }
     },
-    [updateMode, router, successToast, errorToast, onSuccessCallback]
+    [updateMode, invalidateConnectionQueries, successToast, errorToast, onSuccessCallback]
   );
   const onEvent = useCallback<PlaidLinkOnEvent>((eventName, metadata) => {
     // Enhanced event logging
@@ -124,7 +135,7 @@ function PlaidButton({
     return (
       <div className="flex flex-col gap-2">
         <Skeleton className="h-10 w-[150px] rounded-lg" />
-        <Skeleton className="h-4 w-[120px] rounded" />
+        <Skeleton className="h-4 w-[120px] rounded-sm" />
       </div>
     );
   }

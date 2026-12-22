@@ -29,6 +29,8 @@ export type CategorizeInput = {
 export type CategorizeExample = {
   name: string;
   plaidCategory?: string[] | null;
+  // Stored Plaid sign convention; only the direction (in/out) is shown.
+  amount?: number | null;
   category: CanonicalCategory;
 };
 
@@ -137,15 +139,18 @@ const ResultSchema = z.object({
 // expenses like "ADP Fees", "Gusto Subscription", or "Payroll Services Inc"
 // (positive amounts) as inflow. Inside the gate we accept any of:
 //   - Plaid leaf: payroll, deposit, interest
-//   - Name regex: ADP/Gusto/Paychex/PAYROLL/SALARY/DIRECT DEP
-//   - Plaid root 'Transfer' (deposit-shaped, e.g. Venmo cash-in)
-//   - Refund leaf with NO merchant (generic refunds; refund + merchant defers
-//     to the LLM so e.g. an Amazon refund stays in Shopping per UX expectation)
+//   - Name regex: ADP/Gusto/Paychex/PAYROLL/SALARY/DIRECT DEP/INTRST
+//   - Refund leaf with NO (or a generic) merchant. A refund from a real
+//     merchant returns null: categorizeBatch first tries the user's outflow
+//     correction for that merchant, then the LLM (refund rule in the prompt),
+//     so e.g. an Amazon refund stays in Shopping.
+// Other 'Transfer' inflows (Venmo/Zelle cash-in, account moves) are NOT
+// Revenue here — they are often not income.
 //
 // Outflow shortcuts use leaf substrings (not strict equality) so singular/plural
 // and Plaid taxonomy drift don't break the match. Scoped to Plaid leaves only
 // — never raw merchant names — to avoid the "Payroll Services Inc" trap.
-const REVENUE_NAME = /\b(payroll|salary|direct dep|adp|gusto|paychex)\b/i;
+const REVENUE_NAME = /\b(payroll|salary|direct dep|adp|gusto|paychex|intrst)\b/i;
 
 export function detectStrongSignal(
   t: Pick<
@@ -155,33 +160,18 @@ export function detectStrongSignal(
 ): CanonicalCategory | null {
   const path = (t.plaidCategory ?? []).map((s) => s.toLowerCase());
   const leaf = path[path.length - 1] ?? "";
-  const root = path[0] ?? "";
   const isInflow = typeof t.amount === "number" && t.amount < 0;
-  const hasMerchant = !!t.merchantName?.trim();
 
   if (isInflow) {
     if (leaf.includes("payroll")) return "Revenue";
     if (leaf.includes("deposit")) return "Revenue";
     if (leaf.includes("interest")) return "Revenue";
-    if (root === "transfer") return "Revenue";
 
     if (leaf.includes("refund")) {
-      if (!hasMerchant) return "Revenue";
-
-      const merchant = t.merchantName ?? "";
-
-      const isGeneric = GENERIC_MERCHANT.test(merchant);
-
-      const isStrongConsumerBrand =
-        /amazon|target|walmart|delta|united|hilton|marriott|starbucks|mcdonald/i.test(
-          merchant,
-        );
-
-      if (isGeneric || !isStrongConsumerBrand) {
-        return "Revenue";
-      }
-
-      // else → defer to LLM
+      const merchant = t.merchantName?.trim() ?? "";
+      if (!merchant || GENERIC_MERCHANT.test(merchant)) return "Revenue";
+      // Real merchant → defer (correction lookup, then LLM).
+      return null;
     }
 
     if (REVENUE_NAME.test(t.name)) return "Revenue";
@@ -206,7 +196,29 @@ export function detectStrongSignal(
 
 function formatExample(e: CategorizeExample): string {
   const plaid = e.plaidCategory?.join(" / ") || "";
-  return `- "${e.name}" [${plaid}] => ${e.category}`;
+  const flow =
+    typeof e.amount === "number" ? (e.amount < 0 ? " (money in)" : " (money out)") : "";
+  return `- "${e.name}" [${plaid}]${flow} => ${e.category}`;
+}
+
+const isRefundInflow = (t: CategorizeInput): boolean => {
+  const path = t.plaidCategory ?? [];
+  const leaf = path[path.length - 1]?.toLowerCase() ?? "";
+  return typeof t.amount === "number" && t.amount < 0 && leaf.includes("refund");
+};
+
+// Correction lookup. A refund from a merchant the user has corrected as an
+// expense reuses that outflow category (Amazon refund → the user's Amazon
+// category) instead of the inflow key, which rarely has a correction.
+function lookupCorrection(
+  t: CategorizeInput,
+  correctionMap: CorrectionMap,
+): CanonicalCategory | undefined {
+  const key = makeCorrectionKey(t);
+  const hit = key ? correctionMap.get(key) : undefined;
+  if (hit || !isRefundInflow(t)) return hit;
+  const outflowKey = makeCorrectionKey({ ...t, amount: Math.abs(t.amount ?? 0) });
+  return outflowKey ? correctionMap.get(outflowKey) : undefined;
 }
 
 function formatTarget(t: CategorizeInput): string {
@@ -241,8 +253,8 @@ export const SYSTEM_PROMPT = [
   "   `amount` is the GATE: Revenue requires amount < 0 (money in / deposit). amount >= 0 means outflow — skip to step 3 and NEVER return Revenue, no matter what the name says ('ADP Fees', 'Gusto Subscription', 'Payroll Services Inc' are all vendor expenses with positive amounts).",
   "   When amount < 0, classify as Revenue and STOP if ANY of these hold:",
   "   - Plaid leaf contains 'Payroll', 'Deposit', or 'Interest', OR",
-  "   - Name contains PAYROLL, SALARY, DIRECT DEP, ADP, GUSTO, or PAYCHEX (case-insensitive), OR",
-  "   - Plaid root is 'Transfer' (deposit-shaped inflow, e.g. Venmo/Zelle cash-in).",
+  "   - Name contains PAYROLL, SALARY, DIRECT DEP, ADP, GUSTO, or PAYCHEX (case-insensitive).",
+  "   Other 'Transfer / *' inflows (Venmo/Zelle cash-in, moves between accounts) are NOT automatically Revenue — see Transfers below.",
   "   REFUND NUANCE: an inflow with leaf 'Refund' AND a recognizable consumer merchant (Amazon, Target, restaurant chain, airline) belongs back to the merchant's original category — Amazon refund => Shopping, restaurant refund => Food & Drink, airline refund => Entertainment. Only generic refunds with no merchant context (insurance payout, government refund) are Revenue.",
   "",
   "3) PLAID LEAF (the last segment of the path shown in [brackets], case-insensitive)",
@@ -271,6 +283,10 @@ export const SYSTEM_PROMPT = [
   "",
   "   Fees:",
   "   - 'Bank Fees / *', overdraft, ATM fee, late fee, FX fee => Fees & Adjustments",
+  "",
+  "   Personal (personal care services for the user's own body/appearance):",
+  "   - hair salons, barbers, nail salons, spas, massage, tanning, laundry / dry cleaning => Personal",
+  "   - NOT medical or fitness (=> Health & Wellness) and NOT retail purchases of products (=> Shopping).",
   "",
   "   Charity (donations to charitable / non-profit organizations):",
   "   - animal welfare (Humane Society, ASPCA, animal rescue/shelter, pet adoption), religious orgs/churches, food banks, disaster relief (Red Cross), non-profit foundations, and donations/crowdfunding for a cause (e.g. GoFundMe for charity) => Charity",
@@ -316,8 +332,7 @@ export async function categorizeBatch(
   const residual: CategorizeInput[] = [];
   for (const t of transactions) {
     if (correctionMap) {
-      const key = makeCorrectionKey(t);
-      const hit = key ? correctionMap.get(key) : undefined;
+      const hit = lookupCorrection(t, correctionMap);
       if (hit) {
         out.set(t.id, { category: hit, source: "lookup" });
         continue;

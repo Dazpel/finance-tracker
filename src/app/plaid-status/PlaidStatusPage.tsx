@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useLayoutEffect, useState } from "react";
 import {
   Button,
   Chip,
@@ -28,6 +28,12 @@ export default function PlaidStatusPage() {
   const [items, setItems] = useState<ItemStatus[] | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [syncingAccounts, setSyncingAccounts] = useState<Record<string, boolean>>({});
+
+  // Next keeps this page mounted (hidden) after navigation, so drop the last manual
+  // check on hide instead of showing an outdated status when the user returns.
+  useLayoutEffect(() => {
+    return () => setItems(null);
+  }, []);
 
   const checkStatus = useCallback(async () => {
     setIsChecking(true);

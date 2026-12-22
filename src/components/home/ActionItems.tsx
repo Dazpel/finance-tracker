@@ -121,8 +121,8 @@ export const ActionItems = ({ pendingReports, exceededBudgets }: ActionItemsProp
           <div className="flex items-center gap-3 rounded-medium border border-default-200 p-3">
             <Skeleton className="h-8 w-8 rounded-medium" />
             <div className="flex flex-1 flex-col gap-1">
-              <Skeleton className="h-3 w-2/5 rounded" />
-              <Skeleton className="h-3 w-3/5 rounded" />
+              <Skeleton className="h-3 w-2/5 rounded-sm" />
+              <Skeleton className="h-3 w-3/5 rounded-sm" />
             </div>
           </div>
         )}

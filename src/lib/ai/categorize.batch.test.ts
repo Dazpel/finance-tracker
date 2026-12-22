@@ -37,4 +37,40 @@ describe("categorizeBatch precedence (no LLM)", () => {
     );
     expect(out.get("2")).toEqual({ category: "Car", source: "signal" });
   });
+
+  it("refund from a corrected merchant reuses the outflow correction", async () => {
+    const map = new Map([["local bike shop|out", "Shopping" as const]]);
+    const out = await categorizeBatch(
+      [
+        {
+          id: "3",
+          name: "LOCAL BIKE SHOP REFUND",
+          merchantName: "Local Bike Shop",
+          plaidCategory: ["Shops", "Refund"],
+          amount: -45,
+        },
+      ],
+      [],
+      map,
+    );
+    expect(out.get("3")).toEqual({ category: "Shopping", source: "lookup" });
+  });
+
+  it("a non-refund inflow does not borrow the outflow correction", async () => {
+    const map = new Map([["acme|out", "Shopping" as const]]);
+    const out = await categorizeBatch(
+      [
+        {
+          id: "4",
+          name: "ACME PAYROLL",
+          merchantName: "Acme",
+          plaidCategory: ["Transfer", "Payroll"],
+          amount: -2000,
+        },
+      ],
+      [],
+      map,
+    );
+    expect(out.get("4")).toEqual({ category: "Revenue", source: "signal" });
+  });
 });

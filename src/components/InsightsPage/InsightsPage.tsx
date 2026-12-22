@@ -1,86 +1,70 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  getTransactionsByDateRange,
-  getTransactionsByReportId,
-} from "../../app/insights/actions";
-import { ReportType, Transaction } from "@generated/prisma/browser";
+import React, { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { getTransactionsByDateRange } from "../../app/insights/actions";
+import type { ReportInsights } from "../../app/insights/_utils/types";
+import { Transaction } from "@generated/prisma/browser";
 import DateRangePicker, { DateRange } from "../DateRangePicker/DateRangePicker";
-import { useToast } from "../../hooks/useToast";
+import LoadError from "../LoadError/LoadError";
 import { today, getLocalTimeZone, parseDate } from "@internationalized/date";
 import { Tabs, Tab, Chip, Button } from "@heroui/react";
-import CategoryDistributionTab from "./CategoryDistributionTab";
-import BudgetAllocationTab from "./BudgetAllocationTab";
+import InsightsTabPlaceholder from "./InsightsTabPlaceholder";
+import { useRefreshReportOnReturn } from "./useRefreshReportOnReturn";
+
+// Loaded on demand to keep recharts out of the initial bundle. Browser only: the
+// charts measure the DOM and the tables format dates in the user's timezone.
+const CategoryDistributionTab = dynamic(() => import("./CategoryDistributionTab"), {
+  ssr: false,
+  loading: InsightsTabPlaceholder,
+});
+const BudgetAllocationTab = dynamic(() => import("./BudgetAllocationTab"), {
+  ssr: false,
+  loading: InsightsTabPlaceholder,
+});
 
 interface InsightsPageProps {
   years: number;
-  initialReportId?: string;
-  initialReportType?: ReportType;
+  report?: ReportInsights;
 }
 
 type TabKey = "category" | "budget";
 
-export default function InsightsPage({
-  years,
-  initialReportId,
-  initialReportType,
-}: InsightsPageProps) {
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [transactions, setTransactions] = useState<Array<Transaction>>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [currentDateRange, setCurrentDateRange] = useState<DateRange | null>(null);
-  const [reportName, setReportName] = useState<string | null>(null);
+// What the user did on top of the server-provided `report`. It only applies while
+// that same report object is current, so newer server data always replaces it.
+type Selection = { report?: ReportInsights } & (
+  | { kind: "cleared" }
+  | { kind: "range"; dates: DateRange; transactions: Transaction[] }
+);
+
+const NO_TRANSACTIONS: Transaction[] = [];
+
+export default function InsightsPage({ years, report }: InsightsPageProps) {
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [failedRange, setFailedRange] = useState<{
+    report?: ReportInsights;
+    dates: DateRange;
+  } | null>(null);
+  const [isFetchingRange, setIsFetchingRange] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("category");
-  const { errorToast: errorToastFn } = useToast();
-  
-  // Track if we've already fetched for this reportId to prevent infinite loops
-  const fetchedReportIdRef = useRef<string | null>(null);
-  
-  // Stable errorToast callback to avoid dependency issues
-  const errorToast = useCallback(
-    (message: string, title?: string) => {
-      errorToastFn(message, title);
-    },
-    [errorToastFn]
-  );
+  const isRefreshing = useRefreshReportOnReturn(report);
 
-  // Auto-fetch if reportId is provided (only once per reportId)
-  useEffect(() => {
-    if (!initialReportId || !initialReportType) return;
-    if (fetchedReportIdRef.current === initialReportId) return;
+  const isLoading = isFetchingRange || isRefreshing;
+  const activeSelection = selection?.report === report ? selection : null;
+  const activeFailedRange = failedRange?.report === report ? failedRange : null;
+  const activeReport = !activeSelection && report?.status === "ok" ? report : null;
+  const isReportNotFound = !activeSelection && report?.status === "not-found";
 
-    const fetchByReportId = async () => {
-      fetchedReportIdRef.current = initialReportId;
-      setIsLoading(true);
-      
-      try {
-        const result = await getTransactionsByReportId({
-          reportId: initialReportId,
-          reportType: initialReportType,
-        });
-
-        if (result.success && result.data) {
-          setTransactions(result.data);
-          setReportName(result.reportName || null);
-          setIsLoaded(true);
-        } else {
-          errorToast(result.error || "Failed to fetch report insights");
-        }
-      } catch (error) {
-        console.error("Error fetching report insights:", error);
-        errorToast("An error occurred while fetching report insights");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchByReportId();
-  }, [initialReportId, initialReportType, errorToast]);
+  const currentDateRange = activeSelection?.kind === "range" ? activeSelection.dates : null;
+  const loadedTransactions =
+    activeSelection?.kind === "range" ? activeSelection.transactions : activeReport?.transactions;
+  const isLoaded = loadedTransactions !== undefined;
+  const transactions = loadedTransactions ?? NO_TRANSACTIONS;
+  const reportName = activeReport?.reportName;
 
   // Handle getting insights based on selected date range
   const handleGetInsights = async (dates: DateRange) => {
-    setIsLoading(true);
+    setIsFetchingRange(true);
     try {
       const result = await getTransactionsByDateRange({
         start: dates.startDate,
@@ -88,27 +72,22 @@ export default function InsightsPage({
       });
 
       if (result.success && result.data) {
-        setTransactions(result.data);
-        setCurrentDateRange(dates);
-        setReportName(null); // Clear report name when using date range
-        setIsLoaded(true);
+        setSelection({ report, kind: "range", dates, transactions: result.data });
+        setFailedRange(null);
       } else {
-        errorToast(result.error || "Failed to fetch insights");
+        setFailedRange({ report, dates });
       }
     } catch (error) {
       console.error("Error fetching insights:", error);
-      errorToast("An error occurred while fetching insights");
-    } finally {
-      setIsLoading(false);
+      setFailedRange({ report, dates });
     }
+    setIsFetchingRange(false);
   };
 
   // Clear report-based data and allow custom date selection
   const handleClearReport = () => {
-    setTransactions([]);
-    setReportName(null);
-    setCurrentDateRange(null);
-    setIsLoaded(false);
+    setSelection({ report, kind: "cleared" });
+    setFailedRange(null);
   };
 
   // Derive effective date range for display
@@ -163,6 +142,22 @@ export default function InsightsPage({
           </Button>
         )}
       </div>
+
+      {activeFailedRange && (
+        <div className="mb-4">
+          <LoadError
+            message="We couldn't load insights for those dates."
+            onRetry={() => handleGetInsights(activeFailedRange.dates)}
+            isRetrying={isLoading}
+          />
+        </div>
+      )}
+
+      {isReportNotFound && !isLoading && (
+        <p role="alert" className="mb-4 text-danger">
+          We couldn&apos;t find that report. You can still select a date range.
+        </p>
+      )}
 
       {/* Show insights only after data is loaded */}
       {isLoaded && transactions.length > 0 && (
@@ -239,7 +234,7 @@ export default function InsightsPage({
       )}
 
       {/* Initial state message */}
-      {!isLoaded && !isLoading && (
+      {!isLoaded && !isLoading && !activeFailedRange && !isReportNotFound && (
         <div className="text-center py-12 text-gray-500">
           <p>
             Select a date range and click "Get Insights" to view your financial data.
@@ -257,7 +252,11 @@ export default function InsightsPage({
       {/* No data state */}
       {isLoaded && transactions.length === 0 && (
         <div className="text-center py-12 text-gray-500">
-          <p>No transactions found for the selected period.</p>
+          <p>
+            {activeReport
+              ? "This report has no transactions."
+              : "No transactions found for the selected period."}
+          </p>
         </div>
       )}
     </div>

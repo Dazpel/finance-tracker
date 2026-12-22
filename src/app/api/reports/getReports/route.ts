@@ -1,9 +1,8 @@
-import { options } from "@api/auth/[...nextauth]/options";
-import { getServerSession } from "next-auth";
 import { RecurringReportDataDTO, ReportDataDTO } from "utils/types";
 import { getReports } from "@lib/prisma/prismaFunctions";
 import prisma from "@lib/prisma/prismaClient";
 import { NextRequest } from "next/server";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 const cleanReportData = (reportData: any[], recurring: boolean): ReportDataDTO[] | RecurringReportDataDTO[] => {
   return reportData
@@ -23,23 +22,22 @@ const cleanReportData = (reportData: any[], recurring: boolean): ReportDataDTO[]
 };
 
 export async function GET(request: NextRequest) {
-  const session = await getServerSession(options);
-  const recurring = request.nextUrl.searchParams.get("recurring") === "true" ? true : false;
-  let reportData: ReportDataDTO[] | RecurringReportDataDTO[] = [];
-
-  try {
-    const response = await getReports(prisma, session.user.email, recurring);
-    if (response.success) {
-      reportData =
-        response.data.length > 0 ? cleanReportData(response.data, recurring) : [];
-    }
-
-    return Response.json({ success: true, reportData });
-  } catch (error) {
-    console.log(error);
-    return Response.json({
-      success: false,
-      error: error,
-    });
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
+
+  const recurring = request.nextUrl.searchParams.get("recurring") === "true" ? true : false;
+  const response = await getReports(prisma, user.email, recurring);
+  if (!response.success) {
+    return Response.json(
+      { success: false, error: "Failed to load reports" },
+      { status: 500 }
+    );
+  }
+
+  const reportData: ReportDataDTO[] | RecurringReportDataDTO[] =
+    response.data.length > 0 ? cleanReportData(response.data, recurring) : [];
+
+  return Response.json({ success: true, reportData });
 }

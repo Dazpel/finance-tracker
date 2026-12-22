@@ -1,13 +1,26 @@
-import { redirect } from "next/navigation";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
-import { appRoutes } from "utils/constants";
+import { Suspense } from "react";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { EXPENSE_KEYS } from "@lib/notifications/expenseKeys";
+import { getExpenseThresholds } from "@lib/notifications/getExpenseThresholds";
 import { ThresholdsTable } from "@components/ThresholdsTable";
+import type { ThresholdValues } from "@components/ThresholdsTable/types";
+import Unauthorized from "@components/Unauthorized/Unauthorized";
+import PageLoader from "@components/PageLoader/PageLoader";
 
-export default async function ThresholdsPage() {
-  const session = await getServerSession(options);
-  if (!session?.user?.email) redirect(appRoutes.LOGIN_PAGE);
+async function ThresholdsLoader() {
+  // Signed-out visitors never get here: the proxy already sent them to sign-in.
+  const user = await getAuthorizedSessionUser();
+  if (!user) return <Unauthorized />;
 
+  const thresholds = await getExpenseThresholds(user.id);
+  const initialThresholds = Object.fromEntries(
+    EXPENSE_KEYS.map((key) => [key, thresholds[key]])
+  ) as ThresholdValues;
+
+  return <ThresholdsTable initialThresholds={initialThresholds} />;
+}
+
+export default function ThresholdsPage() {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <div>
@@ -17,7 +30,9 @@ export default async function ThresholdsPage() {
           Set a category to <span className="font-mono">$0</span> to disable alerts for it.
         </p>
       </div>
-      <ThresholdsTable />
+      <Suspense fallback={<PageLoader />}>
+        <ThresholdsLoader />
+      </Suspense>
     </div>
   );
 }

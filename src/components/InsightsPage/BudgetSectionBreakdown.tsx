@@ -18,13 +18,8 @@ import {
   SelectItem,
 } from "@heroui/react";
 import { Transaction } from "@generated/prisma/browser";
-
-interface CategoryBreakdown {
-  category: string;
-  amount: number;
-  transactions: Transaction[];
-  percentage: number;
-}
+import { formatSpending, isNetRefund } from "../../utils/formatSpending";
+import { getCategoryBreakdown } from "./getCategoryBreakdown";
 
 export type BudgetStatus = "over" | "under" | "on-target";
 
@@ -114,63 +109,10 @@ export default function BudgetSectionBreakdown({
     });
   };
 
-  // Group transactions by category
-  const categoryBreakdown = useMemo(() => {
-    const categoryMap = new Map<string, { amount: number; transactions: Transaction[] }>();
-
-    // Initialize categories
-    section.categories.forEach((cat) => {
-      categoryMap.set(cat, { amount: 0, transactions: [] });
-    });
-
-    // For savings, we show revenue transactions
-    if (isSavings) {
-      transactions.forEach((transaction) => {
-        const transactionCategories = (transaction.category || []).map((c) =>
-          c.toLowerCase()
-        );
-        if (transactionCategories.includes("revenue")) {
-          const existing = categoryMap.get("revenue");
-          if (existing) {
-            existing.amount += Math.abs(transaction.amount);
-            existing.transactions.push(transaction);
-          }
-        }
-      });
-    } else {
-      // Group expense transactions by category
-      transactions.forEach((transaction) => {
-        const transactionCategories = (transaction.category || []).map((c) =>
-          c.toLowerCase()
-        );
-
-        transactionCategories.forEach((cat) => {
-          if (section.categories.includes(cat)) {
-            const existing = categoryMap.get(cat);
-            if (existing) {
-              existing.amount += Math.abs(transaction.amount);
-              existing.transactions.push(transaction);
-            }
-          }
-        });
-      });
-    }
-
-    // Convert to array and sort by amount
-    // For percentage, use absolute value of section amount to handle negative savings
-    const totalForPercentage = Math.abs(section.amount) || 1;
-    const breakdown = Array.from(categoryMap.entries())
-      .map(([category, data]) => ({
-        category,
-        amount: data.amount,
-        transactions: data.transactions,
-        percentage: (data.amount / totalForPercentage) * 100,
-      }))
-      .filter((item) => item.amount > 0)
-      .sort((a, b) => b.amount - a.amount);
-
-    return breakdown;
-  }, [section, transactions, isSavings]);
+  const categoryBreakdown = useMemo(
+    () => getCategoryBreakdown(section.categories, transactions),
+    [section.categories, transactions]
+  );
 
   // Sort transactions based on selected option
   const sortTransactions = (transactions: Transaction[], category: string): Transaction[] => {
@@ -262,6 +204,18 @@ export default function BudgetSectionBreakdown({
       return <>You&apos;re right on target with {formatCurrency(section.amount)} in savings.</>;
     }
 
+    if (isNetRefund(section.amount)) {
+      return (
+        <>
+          Your {section.label} refunds were{" "}
+          <span className="text-success font-medium">
+            {formatCurrency(Math.abs(section.amount))} more
+          </span>{" "}
+          than your spending, so none of your {formatCurrency(section.targetAmount)} target is used.
+        </>
+      );
+    }
+
     if (section.status === "over") {
       return (
         <>
@@ -337,10 +291,14 @@ export default function BudgetSectionBreakdown({
                     </Chip>
                   </div>
                   <div className="text-right">
-                    <span className="font-semibold">{formatCurrency(amount)}</span>
+                    <span
+                      className={`font-semibold ${isNetRefund(amount) ? "text-green-600" : ""}`}
+                    >
+                      {formatSpending(amount, formatCurrency)}
+                    </span>
                     {!isSavings && (
                       <span className="text-sm text-gray-500 ml-2">
-                        ({percentage.toFixed(1)}%)
+                        ({percentage === null ? "net refund" : `${percentage.toFixed(1)}%`})
                       </span>
                     )}
                   </div>
@@ -401,7 +359,15 @@ export default function BudgetSectionBreakdown({
                         </TableCell>
                         <TableCell>{transaction.name}</TableCell>
                         <TableCell className="text-right whitespace-nowrap">
-                          {formatCurrency(Math.abs(transaction.amount))}
+                          <span
+                            className={
+                              !isSavings && isNetRefund(transaction.amount) ? "text-green-600" : ""
+                            }
+                          >
+                            {isSavings
+                              ? formatCurrency(Math.abs(transaction.amount))
+                              : formatSpending(transaction.amount, formatCurrency)}
+                          </span>
                         </TableCell>
                       </TableRow>
                     ))}

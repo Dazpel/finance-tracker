@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Card, CardBody, CardHeader } from "@heroui/react";
+import { formatSpending, isNetRefund } from "utils/formatSpending";
 import { formatMoney } from "./helpers";
 import type { MonthSummary } from "./types";
 
@@ -21,7 +22,7 @@ export const MonthGlance = ({ month }: MonthGlanceProps) => {
   const valueColor = (stat: Stat) => {
     if (stat.tone === "in") return "text-success";
     if (stat.tone === "net") return stat.value >= 0 ? "text-success" : "text-danger";
-    return "text-foreground";
+    return isNetRefund(stat.value) ? "text-success" : "text-foreground";
   };
 
   return (
@@ -40,7 +41,9 @@ export const MonthGlance = ({ month }: MonthGlanceProps) => {
               </span>
               <span className={`text-2xl font-semibold tabular-nums ${valueColor(stat)}`}>
                 {stat.tone === "net" && stat.value > 0 ? "+" : ""}
-                {formatMoney(stat.value)}
+                {stat.tone === "out"
+                  ? formatSpending(stat.value, formatMoney)
+                  : formatMoney(stat.value)}
               </span>
             </div>
           ))}

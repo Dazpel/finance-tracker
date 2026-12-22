@@ -107,6 +107,11 @@ describe("buildMonthSummary", () => {
     expect(summary.out).toBe(1500);
   });
 
+  it("keeps Out negative when refunds exceed spending", () => {
+    const summary = buildMonthSummary({ revenue: 100, expenses: 40, total: 140 }, "July 2026");
+    expect(summary.out).toBe(-40);
+  });
+
   it("returns zeros when there is no report for the month", () => {
     expect(buildMonthSummary(null, "July 2026")).toEqual({
       in: 0,

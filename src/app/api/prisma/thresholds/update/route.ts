@@ -1,12 +1,10 @@
-import { options } from "@api/auth/[...nextauth]/options";
-import { getServerSession } from "next-auth";
 import prisma from "@lib/prisma/prismaClient";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 import { thresholdUpdateSchema } from "@lib/notifications/thresholdUpdateSchema";
 
 export async function PUT(request: Request) {
-  const session = await getServerSession(options);
-  const email = session?.user?.email;
-  if (!email) {
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
     return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
@@ -31,11 +29,6 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
-      return Response.json({ success: false, error: "User not found" }, { status: 404 });
-    }
-
     const updated = await prisma.expenseThreshold.upsert({
       where: { userId: user.id },
       update: parsed.data,
@@ -45,6 +38,9 @@ export async function PUT(request: Request) {
     return Response.json({ success: true, response: updated });
   } catch (error) {
     console.error("[/api/prisma/thresholds/update]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json(
+      { success: false, error: "Failed to update thresholds" },
+      { status: 500 }
+    );
   }
 }

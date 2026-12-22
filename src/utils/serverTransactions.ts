@@ -1,15 +1,17 @@
-// Server-only transaction helpers. These pull in the Plaid client and NextAuth
-// session (which transitively load the Prisma client / Node built-ins), so they
+// Server-only transaction helpers. These pull in the Plaid client (which
+// transitively loads Node built-ins), so they
 // MUST NOT be imported from client components. They were split out of
 // src/utils/functions.ts so that file stays client-safe: under Prisma v7 the
 // generated client has top-level Node side-effects that defeat tree-shaking, so
 // any client component transitively importing it breaks the browser bundle.
 import { plaidClient } from "@lib/plaid";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
 import { PlaidAccount } from "@generated/prisma/browser";
-import { Transaction } from "plaid";
+import { Transaction } from "plaid/legacy";
 import { formatPlaidTransactions, isDateBeforeToday } from "./functions";
+import { toLoggableError } from "./errorLogging";
+
+// Callers load these server-side by userId; tokens never come from the session.
+type AccountWithToken = Pick<PlaidAccount, "accessToken">;
 
 type FetchTransactionsResponse = {
   success: boolean;
@@ -20,7 +22,7 @@ type FetchTransactionsResponse = {
 const TRANSACTIONS_PAGE_SIZE = 500;
 
 export const refreshUserTransactions = async (
-  accounts: PlaidAccount[],
+  accounts: AccountWithToken[],
 ): Promise<boolean> => {
   console.log("--------Refreshing transactions--------");
   let success = true;
@@ -41,7 +43,7 @@ export const refreshUserTransactions = async (
               access_token: account.accessToken || "",
             });
           } catch (error: any) {
-            console.error("Error refreshing transactions", error);
+            console.error("Error refreshing transactions", toLoggableError(error));
             const errorCode = error?.response?.data?.error_code;
 
             if (errorCode === "ITEM_LOGIN_REQUIRED") {
@@ -65,7 +67,7 @@ export const refreshUserTransactions = async (
 export const fetchUserTransactions = async (
   startDate: string,
   endDate: string,
-  accounts: PlaidAccount[],
+  accounts: AccountWithToken[],
 ): Promise<FetchTransactionsResponse> => {
   console.log("--------Fetching transactions--------");
   let transactions: Transaction[] = [];
@@ -110,17 +112,9 @@ export const fetchUserTransactions = async (
 
     transactions = formatPlaidTransactions(transactions, false);
   } catch (error) {
-    console.error(error);
+    console.error("Error fetching transactions", toLoggableError(error));
     success = false;
   }
   console.log("--------Transactions fetched--------");
   return { success, transactions };
 };
-
-export async function getAccessToken(): Promise<boolean> {
-  const session = await getServerSession(options);
-  const accounts = session?.user?.accounts || [];
-  const isAccessTokenValid = accounts?.length > 0 || false;
-
-  return isAccessTokenValid;
-}

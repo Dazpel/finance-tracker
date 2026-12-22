@@ -98,7 +98,7 @@ export const NotesModal = ({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   classNames={{
-                    inputWrapper: "border shadow-sm",
+                    inputWrapper: "border shadow-xs",
                   }}
                 />
                 <Textarea
@@ -109,7 +109,7 @@ export const NotesModal = ({
                   minRows={6}
                   maxRows={12}
                   classNames={{
-                    inputWrapper: "border shadow-sm",
+                    inputWrapper: "border shadow-xs",
                   }}
                 />
               </ModalBody>

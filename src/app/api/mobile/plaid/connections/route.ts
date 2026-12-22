@@ -1,6 +1,7 @@
 import { plaidClient } from "@lib/plaid";
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
+import { toLoggableError } from "utils/errorLogging";
 
 export async function GET(request: Request) {
   const auth = await requireMobileUser(request);
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
 
     return Response.json({ success: true, response: { connections } });
   } catch (error) {
-    console.error("[/api/mobile/plaid/connections GET]", error);
+    console.error("[/api/mobile/plaid/connections GET]", toLoggableError(error));
     return Response.json(
       { success: false, error: "Failed to load connections" },
       { status: 500 }

@@ -1,15 +1,19 @@
-import { options } from "@api/auth/[...nextauth]/options";
 import { createAnnualReport } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
 import prisma from "@lib/prisma/prismaClient";
 import { isUuid } from "@lib/validation/uuidSchemas";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 export async function POST(request: Request) {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+
   const res = await request.json();
   const reportIds = res.reportIds;
   const reportName = res.reportName;
-  const reports = res.reports;
+  // `res.reports` (client-computed totals) is ignored for older clients:
+  // annual totals are summed from the user's own monthly Report rows.
 
   if (!reportIds || !reportName) {
     return Response.json({
@@ -24,28 +28,15 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  
-  try {
-    const response = await createAnnualReport(
-      prisma,
-      reports,
-      reportIds,
-      reportName,
-      session.user.email
+
+  const response = await createAnnualReport(prisma, reportIds, reportName, user.email);
+
+  if (!response.success) {
+    return Response.json(
+      { success: false, error: response.error ?? "Failed to create anual report" },
+      { status: response.status ?? 500 }
     );
-
-    if (!response.success) {
-      return Response.json({
-        success: false,
-        error: "Failed to create anual report",
-      });
-    }
-
-    return Response.json({ success: true });
-  } catch (error) {
-    return Response.json({
-      success: false,
-      error: error,
-    });
   }
+
+  return Response.json({ success: true });
 }

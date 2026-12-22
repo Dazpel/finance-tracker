@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "crypto";
 import { importJWK, jwtVerify, decodeProtectedHeader, type JWK } from "jose";
 import { plaidClient } from "./client";
+import { toLoggableError } from "utils/errorLogging";
 
 const KID_PATTERN = /^[0-9a-f-]{36}$/i;
 const MAX_KEYS = 32;
@@ -32,7 +33,7 @@ const getKey = async (kid: string): Promise<JWK | null> => {
     return key;
   } catch (error) {
     negativeCache.set(kid, Date.now());
-    console.error("Failed to fetch Plaid webhook verification key:", error);
+    console.error("Failed to fetch Plaid webhook verification key:", toLoggableError(error));
     return null;
   }
 };
@@ -58,7 +59,11 @@ export const verifyPlaidWebhook = async (
   let payload: { request_body_sha256?: string };
   try {
     const keyLike = await importJWK(jwk);
-    const result = await jwtVerify(signedJwt, keyLike, { maxTokenAge: "5 min" });
+    // Plaid signs webhooks with ES256 only; pinning it rejects alg-confusion tokens.
+    const result = await jwtVerify(signedJwt, keyLike, {
+      algorithms: ["ES256"],
+      maxTokenAge: "5 min",
+    });
     payload = result.payload as { request_body_sha256?: string };
   } catch {
     return false;

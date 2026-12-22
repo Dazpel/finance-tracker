@@ -1,6 +1,7 @@
 import "server-only";
 import prisma from "@lib/prisma/prismaClient";
 import type { ExpenseKey } from "@lib/notifications/expenseKeys";
+import { getExpenseThresholds } from "@lib/notifications/getExpenseThresholds";
 import { buildMonthSummary, computeExceededBudgets } from "./helpers";
 import type { HomeSummary } from "./types";
 
@@ -37,11 +38,7 @@ export const getHomeSummary = async (userId: string): Promise<HomeSummary> => {
     // /api/prisma/thresholds/get does, so an unseeded user's dashboard and the
     // threshold alert system agree on the intended budgets instead of showing
     // "no exceeded budgets" just because the row was never created.
-    prisma.expenseThreshold.upsert({
-      where: { userId },
-      update: {},
-      create: { userId },
-    }),
+    getExpenseThresholds(userId),
     // Only PENDING_APPROVAL is actionable: approveReport rejects DRAFT reports
     // still in the 7-day grace window, so surfacing them would offer a fix the
     // user cannot complete.

@@ -1,26 +1,25 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Input, Button, Spinner } from "@heroui/react";
+import { Input, Button } from "@heroui/react";
 import { EXPENSE_KEYS, EXPENSE_KEY_TO_DISPLAY, type ExpenseKey } from "@lib/notifications/expenseKeys";
+import type { ThresholdsTableProps, ThresholdValues } from "./types";
 
-type ThresholdsRow = Record<ExpenseKey, number> & {
-  id: string;
-  userId: string;
-};
+const THRESHOLDS_QUERY_KEY = ["thresholds"];
 
-async function fetchThresholds(): Promise<ThresholdsRow> {
+async function fetchThresholds(): Promise<ThresholdValues> {
   const res = await fetch("/api/prisma/thresholds/get");
   const json = await res.json();
   if (!json.success) throw new Error(json.error ?? "Failed to load thresholds");
-  return json.response as ThresholdsRow;
+  return json.response as ThresholdValues;
 }
 
 async function saveThreshold(
   key: ExpenseKey,
   value: number
-): Promise<ThresholdsRow> {
+): Promise<ThresholdValues> {
   const res = await fetch("/api/prisma/thresholds/update", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -28,23 +27,31 @@ async function saveThreshold(
   });
   const json = await res.json();
   if (!json.success) throw new Error(typeof json.error === "string" ? json.error : "Save failed");
-  return json.response as ThresholdsRow;
+  return json.response as ThresholdValues;
 }
 
-export const ThresholdsTable = () => {
+export const ThresholdsTable = ({ initialThresholds }: ThresholdsTableProps) => {
   const queryClient = useQueryClient();
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["thresholds"],
+  const router = useRouter();
+  // initialData still refetches on mount, which picks up changes made on another device.
+  const { data } = useQuery({
+    queryKey: THRESHOLDS_QUERY_KEY,
     queryFn: fetchThresholds,
+    initialData: initialThresholds,
   });
 
-  if (isLoading) return <Spinner label="Loading thresholds..." />;
-  if (error) {
-    console.error("[ThresholdsTable] failed to load thresholds", error);
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return <div className="text-danger">Failed to load thresholds: {message}</div>;
-  }
-  if (!data) return null;
+  const handleSave = async (key: ExpenseKey, value: number) => {
+    const updated = await saveThreshold(key, value);
+    // Drop any refetch that started before the save, so it can't restore the old value.
+    await queryClient.cancelQueries({ queryKey: THRESHOLDS_QUERY_KEY });
+    // Merge only the saved key: responses to parallel saves can arrive out of order.
+    queryClient.setQueryData<ThresholdValues>(THRESHOLDS_QUERY_KEY, (current) => ({
+      ...(current ?? updated),
+      [key]: updated[key],
+    }));
+    // Discards the client-cached server render, whose initialThresholds predate the save.
+    router.refresh();
+  };
 
   return (
     <div className="flex flex-col gap-2">
@@ -53,10 +60,7 @@ export const ThresholdsTable = () => {
           key={key}
           columnKey={key}
           initialValue={data[key]}
-          onSave={async (value) => {
-            const updated = await saveThreshold(key, value);
-            queryClient.setQueryData(["thresholds"], updated);
-          }}
+          onSave={(value) => handleSave(key, value)}
         />
       ))}
     </div>
@@ -72,23 +76,16 @@ function ThresholdRow({
   initialValue: number;
   onSave: (value: number) => Promise<void>;
 }) {
-  const [value, setValue] = useState<string>(String(initialValue));
+  // null means "not edited", so the input always follows the latest saved value.
+  const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const parsed = useMemo(() => {
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  }, [value]);
-
-  const dirty = parsed !== null && parsed !== initialValue;
+  const value = draft ?? String(initialValue);
+  const amount = Number(value);
+  const parsed = Number.isFinite(amount) && amount >= 0 ? amount : null;
+  const dirty = draft !== null && parsed !== null && parsed !== initialValue;
   const placeholder = initialValue === 0 ? "No threshold" : "";
-
-  useEffect(() => {
-    if (!saving && !dirty) {
-      setValue(String(initialValue));
-    }
-  }, [initialValue, saving, dirty]);
 
   const handleSave = async () => {
     if (!dirty || parsed === null) return;
@@ -96,6 +93,8 @@ function ThresholdRow({
     setErrorMsg(null);
     try {
       await onSave(parsed);
+      // Keep anything typed while the save was in flight.
+      setDraft((current) => (current === draft ? null : current));
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -109,7 +108,7 @@ function ThresholdRow({
       <Input
         type="number"
         value={value}
-        onValueChange={setValue}
+        onValueChange={(next) => setDraft(next === String(initialValue) ? null : next)}
         placeholder={placeholder}
         startContent={<span className="text-default-400">$</span>}
         min={0}

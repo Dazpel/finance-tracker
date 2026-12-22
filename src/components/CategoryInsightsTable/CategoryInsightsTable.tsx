@@ -13,6 +13,12 @@ import {
 } from "@heroui/react";
 import { Transaction } from "@generated/prisma/browser";
 import { defaultCategories } from "../../utils/constants";
+import { formatSpending, isNetRefund } from "../../utils/formatSpending";
+import {
+  REVENUE_CATEGORY,
+  groupByReportCategory,
+  type CategoryGroup,
+} from "../../utils/reportAmounts";
 import CategoryMonthlyChart from "./CategoryMonthlyChart";
 import { DateRange } from "./types";
 
@@ -21,29 +27,22 @@ interface CategoryInsightsTableProps {
   dateRange?: DateRange;
 }
 
-interface CategoryData {
-  [key: string]: Array<Transaction>;
-}
-
 interface TopContentProps {
   activeCategories: Array<string>;
-  groupedTransactions: CategoryData;
-  categoryTotals: { [key: string]: number };
+  categoryGroups: Map<string, CategoryGroup<Transaction>>;
   selectedCategory: string;
   onCategoryChange: (category: string) => void;
 }
 
 const TopContent = ({
   activeCategories,
-  groupedTransactions,
-  categoryTotals,
+  categoryGroups,
   selectedCategory,
   onCategoryChange,
 }: TopContentProps) => {
-  const currentTotal = selectedCategory ? categoryTotals[selectedCategory] : 0;
-  const currentTransactions = selectedCategory
-    ? groupedTransactions[selectedCategory]
-    : [];
+  const currentTotal = categoryGroups.get(selectedCategory)?.amount ?? 0;
+  const currentTransactions =
+    categoryGroups.get(selectedCategory)?.transactions ?? [];
 
   return (
     <div className="flex flex-col gap-4">
@@ -67,10 +66,10 @@ const TopContent = ({
               <SelectItem key={category} textValue={category}>
                 <div className="flex items-center justify-between w-full min-w-0">
                   <span className="capitalize truncate">{category}</span>
-                  <div className="flex items-center gap-2 text-sm text-gray-500 flex-shrink-0">
-                    <span>({groupedTransactions[category].length})</span>
+                  <div className="flex items-center gap-2 text-sm text-gray-500 shrink-0">
+                    <span>({categoryGroups.get(category)?.transactions.length ?? 0})</span>
                     <span className="font-medium">
-                      ${categoryTotals[category].toFixed(2)}
+                      {formatSpending(categoryGroups.get(category)?.amount ?? 0)}
                     </span>
                   </div>
                 </div>
@@ -82,7 +81,11 @@ const TopContent = ({
           <div className="text-right">
             <p className="text-sm text-gray-600">
               Total:{" "}
-              <span className="font-semibold">${currentTotal.toFixed(2)}</span>
+              <span
+                className={`font-semibold ${isNetRefund(currentTotal) ? "text-green-600" : ""}`}
+              >
+                {formatSpending(currentTotal)}
+              </span>
             </p>
             <p className="text-xs text-gray-500">
               {currentTransactions.length} transactions
@@ -98,49 +101,20 @@ export default function CategoryInsightsTable({
   transactions,
   dateRange,
 }: CategoryInsightsTableProps) {
-  const [selectedCategory, setSelectedCategory] = useState<string>("");
+  const [pickedCategory, setPickedCategory] = useState<string>("");
 
-  // Group transactions by category
-  const groupedTransactions: CategoryData = {};
-
-  // Initialize all default categories
-  defaultCategories.forEach((category) => {
-    groupedTransactions[category] = [];
-  });
-
-  // Group transactions by their categories
-  transactions.forEach((transaction) => {
-    transaction.category.forEach((cat) => {
-      const normalizedCategory = cat.toLowerCase();
-      if (groupedTransactions[normalizedCategory]) {
-        groupedTransactions[normalizedCategory].push(transaction);
-      } else {
-        // If category doesn't exist in defaults, add to "others"
-        if (groupedTransactions["others"]) {
-          groupedTransactions["others"].push(transaction);
-        }
-      }
-    });
-  });
-
-  // Calculate total amount for each category
-  const categoryTotals: { [key: string]: number } = {};
-  Object.keys(groupedTransactions).forEach((category) => {
-    categoryTotals[category] = groupedTransactions[category].reduce(
-      (sum, transaction) => sum + Math.abs(transaction.amount),
-      0
-    );
-  });
+  const categoryGroups = groupByReportCategory(transactions);
 
   // Filter out categories with no transactions
-  const activeCategories = defaultCategories.filter(
-    (category) => groupedTransactions[category].length > 0
+  const activeCategories = defaultCategories.filter((category) =>
+    categoryGroups.has(category)
   );
 
-  // Set default selected category if none is selected
-  if (!selectedCategory && activeCategories.length > 0) {
-    setSelectedCategory(activeCategories[0]);
-  }
+  // Derived, not stored: the data can change under a picked category (another
+  // report, or an edit), so fall back when it no longer has transactions.
+  const selectedCategory = activeCategories.includes(pickedCategory)
+    ? pickedCategory
+    : (activeCategories[0] ?? "");
 
   if (activeCategories.length === 0) {
     return (
@@ -150,9 +124,8 @@ export default function CategoryInsightsTable({
     );
   }
 
-  const currentTransactions = selectedCategory
-    ? groupedTransactions[selectedCategory]
-    : [];
+  const currentTransactions =
+    categoryGroups.get(selectedCategory)?.transactions ?? [];
 
   return (
     <div className="w-full flex flex-col gap-4">
@@ -162,7 +135,6 @@ export default function CategoryInsightsTable({
           key={`${selectedCategory}-${dateRange.startDate}-${dateRange.endDate}`}
           transactions={transactions}
           selectedCategory={selectedCategory}
-          dateRange={dateRange}
         />
       )}
 
@@ -176,10 +148,9 @@ export default function CategoryInsightsTable({
         topContent={
           <TopContent
             activeCategories={activeCategories}
-            groupedTransactions={groupedTransactions}
-            categoryTotals={categoryTotals}
+            categoryGroups={categoryGroups}
             selectedCategory={selectedCategory}
-            onCategoryChange={setSelectedCategory}
+            onCategoryChange={setPickedCategory}
           />
         }
         topContentPlacement="outside"
@@ -205,7 +176,9 @@ export default function CategoryInsightsTable({
                 <span
                   className={transaction.amount < 0 ? "text-green-600" : ""}
                 >
-                  ${Math.abs(transaction.amount).toFixed(2)}
+                  {selectedCategory === REVENUE_CATEGORY
+                    ? `$${Math.abs(transaction.amount).toFixed(2)}`
+                    : formatSpending(transaction.amount)}
                 </span>
               </TableCell>
             </TableRow>

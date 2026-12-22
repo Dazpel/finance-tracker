@@ -20,6 +20,13 @@ async function pingWithRetry(attempts = 3, delayMs = 500): Promise<void> {
 export async function POST(request: Request) {
   const initTimer = Date.now();
   try {
+    if (!process.env.CRON_SECRET) {
+      console.error("CRON_SECRET is not configured");
+      return NextResponse.json(
+        { message: "Server misconfiguration" },
+        { status: 500 }
+      );
+    }
     if (
       request.headers.get("Authorization") !==
       `Bearer ${process.env.CRON_SECRET}`
@@ -37,8 +44,8 @@ export async function POST(request: Request) {
     console.log(`✅ db is awake (${Date.now() - initTimer}ms)`);
     return NextResponse.json({ status: "ok" });
   } catch (error) {
-    console.log(error);
-    return NextResponse.json({ status: 500 });
+    console.error(error);
+    return NextResponse.json({ status: 500 }, { status: 500 });
   } finally {
     console.log(`Time taken: ${Date.now() - initTimer}ms`);
   }

@@ -12,10 +12,10 @@ import {
   Tooltip,
   Chip,
 } from "@heroui/react";
-import { useRouter } from "next/navigation";
-import { ConnectionType } from "app/accounts/AccountsPage";
+import type { ConnectionType } from "app/accounts/types";
 import { removeAccountAction } from "app/accounts/actions";
 import { useToast } from "../../hooks/useToast";
+import { useInvalidateConnectionQueries } from "@hooks/useInvalidateConnectionQueries";
 
 type TableRow = {
   key: string;
@@ -55,7 +55,7 @@ const rows = (entries: ConnectionType[], removingItems: Set<string>) => {
 };
 
 export default function ItemRemoveTable({ connections }: ItemRemoveTableProps) {
-  const router = useRouter();
+  const invalidateConnectionQueries = useInvalidateConnectionQueries();
   const { successToast, errorToast } = useToast();
   const [removingItems, setRemovingItems] = useState<Set<string>>(new Set());
 
@@ -67,7 +67,7 @@ export default function ItemRemoveTable({ connections }: ItemRemoveTableProps) {
 
       if (result.success) {
         successToast("Bank connection removed successfully!");
-        router.refresh();
+        invalidateConnectionQueries();
       } else {
         throw new Error(result.error || "Failed to remove connection");
       }
@@ -81,7 +81,7 @@ export default function ItemRemoveTable({ connections }: ItemRemoveTableProps) {
         return newSet;
       });
     }
-  }, [router, successToast, errorToast]);
+  }, [invalidateConnectionQueries, successToast, errorToast]);
 
   const renderCell = useCallback(
     (connection: TableRow, columnKey: React.Key) => {

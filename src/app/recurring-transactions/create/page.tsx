@@ -4,10 +4,11 @@ import React, { useMemo, useState } from "react";
 import FullScreenOverlay from "@components/Loader/Loader";
 import { Button, Input } from "@heroui/react";
 import axios from "axios";
-import { TransactionStream } from "plaid";
+import { TransactionStream } from "plaid/legacy";
 import RecurringTransactionsTable from "@components/RecurringTransactionsTable/RecurringTransactionsTable";
 import EditRecurringTransactionModal from "@components/EditRecurringTransactionModal/EditRecurringTransactionModal";
 import { useNavigateWithPending } from "@hooks/useNavigateWithPending";
+import { useQueryClient } from "@tanstack/react-query";
 
 type TransactionFlows = {
   inflows: TransactionStream[];
@@ -18,6 +19,7 @@ export type FlowType = "inflows" | "outflows";
 
 function RecurringTransactionsPage() {
   const { navigate, isPending: isNavigating } = useNavigateWithPending();
+  const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(false);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -169,6 +171,8 @@ function RecurringTransactionsPage() {
         setErrorMessage("Error submitting report");
         return setIsError(true);
       }
+      // Refetch first: the list page may still be mounted (hidden) with the old data.
+      await queryClient.invalidateQueries({ queryKey: ["recurringReportsData"], refetchType: "all" });
       setIsLoading(false);
       navigate("/recurring-transactions");
     } catch (error) {

@@ -36,6 +36,6 @@ export async function PATCH(request: Request) {
     return Response.json({ success: true, response: updated });
   } catch (error) {
     console.error("[/api/mobile/thresholds]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }

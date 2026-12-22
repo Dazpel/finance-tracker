@@ -1,17 +1,12 @@
-import { options } from "@api/auth/[...nextauth]/options";
 import { getRecurringTransactions } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
 import prisma from "@lib/prisma/prismaClient";
 import { isUuid } from "@lib/validation/uuidSchemas";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 export async function GET(request: Request) {
-  const session = await getServerSession(options);
-
-  if (!session?.user?.email) {
-    return Response.json(
-      { success: false, error: "Unauthenticated" },
-      { status: 401 }
-    );
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const { searchParams } = new URL(request.url)
@@ -24,18 +19,14 @@ export async function GET(request: Request) {
     );
   }
 
-  try {
-    const response = await getRecurringTransactions(
-      prisma,
-      session.user.email,
-      id
-    );
+  const response = await getRecurringTransactions(prisma, user.id, id);
 
-    return Response.json({ success: true, response });
-  } catch (error) {
-    return Response.json({
-      success: false,
-      error: error,
-    });
+  if (!response.success) {
+    return Response.json(
+      { success: false, error: "Failed to load transactions" },
+      { status: 500 }
+    );
   }
+
+  return Response.json({ success: true, response });
 }

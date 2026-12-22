@@ -1,8 +1,8 @@
 import { plaidClient } from "@lib/plaid";
 import prisma from "@lib/prisma/prismaClient";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { toLoggableError } from "utils/errorLogging";
 
 type ItemStatus = {
   institutionName: string;
@@ -20,22 +20,13 @@ type ItemStatus = {
 };
 
 export async function GET() {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
 
-  if (!session?.user?.email) {
+  if (!user) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
-    });
-
-    if (!user) {
-      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
-    }
-
     const accounts = await prisma.plaidAccount.findMany({
       where: { userId: user.id },
       include: { cursor: { select: { lastSyncAt: true } } },
@@ -107,7 +98,7 @@ export async function GET() {
 
     return NextResponse.json({ success: true, items });
   } catch (error) {
-    console.error("Plaid item status error:", error);
+    console.error("Plaid item status error:", toLoggableError(error));
     return NextResponse.json(
       { success: false, error: "Failed to fetch item status" },
       { status: 500 }

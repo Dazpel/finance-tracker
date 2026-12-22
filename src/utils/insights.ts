@@ -3,6 +3,12 @@ import {
   fiftyThirtyTwentyCategories,
   fiftyThirtyTwentyTargets,
 } from "./constants";
+import {
+  REVENUE_CATEGORY,
+  getReportAmount,
+  getReportCategory,
+  toCents,
+} from "./reportAmounts";
 
 export interface FiftyThirtyTwentySummary {
   revenue: number;
@@ -15,65 +21,49 @@ export interface FiftyThirtyTwentySummary {
   savingsPercent: number;
 }
 
-const normalizeCategory = (category: string) => category.toLowerCase();
-
-const matchesCategoryList = (categories: string[], list: string[]) =>
-  categories.some((category) => list.includes(category));
-
+// Same revenue and expenses as the report made of these rows, with spending
+// positive: `expenses`, `needs` and `wants` are negative when refunds exceed it.
 export const calculateFiftyThirtyTwenty = (
   transactions: Array<Transaction> = []
 ): FiftyThirtyTwentySummary => {
-  const summary = transactions.reduce(
-    (acc, transaction) => {
-      const amount = Math.abs(transaction.amount);
+  const totals = { revenue: 0, expenses: 0, needs: 0, wants: 0 };
 
-      if (amount === 0) {
-        return acc;
-      }
+  for (const transaction of transactions) {
+    const category = getReportCategory(transaction);
+    const amount = getReportAmount(transaction);
 
-      const categories = (transaction.category || []).map(normalizeCategory);
-      const isRevenue = categories.includes("revenue");
-
-      if (isRevenue) {
-        acc.revenue += amount;
-        return acc;
-      }
-
-      acc.expenses += amount;
-
-      if (matchesCategoryList(categories, fiftyThirtyTwentyCategories.needs)) {
-        acc.needs += amount;
-        return acc;
-      }
-
-      if (matchesCategoryList(categories, fiftyThirtyTwentyCategories.wants)) {
-        acc.wants += amount;
-        return acc;
-      }
-
-      // Default uncategorized expenses to "wants" - this is intentional
-      // as uncategorized spending is typically discretionary
-      acc.wants += amount;
-      return acc;
-    },
-    {
-      revenue: 0,
-      expenses: 0,
-      needs: 0,
-      wants: 0,
+    if (category === REVENUE_CATEGORY) {
+      totals.revenue += amount;
+      continue;
     }
-  );
 
-  const savings = summary.revenue - summary.expenses;
-  // Revenue is always >= 0 since it's accumulated from Math.abs(transaction.amount)
-  const denominator = summary.revenue;
+    totals.expenses += amount;
+
+    if (fiftyThirtyTwentyCategories.needs.includes(category)) {
+      totals.needs += amount;
+    } else {
+      // Unknown categories count as "others", which is part of wants.
+      totals.wants += amount;
+    }
+  }
+
+  const revenue = toCents(totals.revenue);
+  const expenses = toCents(totals.expenses);
+  const needs = toCents(totals.needs);
+  const wants = toCents(totals.wants);
+  const savings = toCents(revenue - expenses);
+  // Revenue is never negative; without any there is nothing to take a share of.
+  const percentOfRevenue = (amount: number) => (revenue > 0 ? (amount / revenue) * 100 : 0);
 
   return {
-    ...summary,
+    revenue,
+    expenses,
+    needs,
+    wants,
     savings,
-    needsPercent: denominator ? (summary.needs / denominator) * 100 : 0,
-    wantsPercent: denominator ? (summary.wants / denominator) * 100 : 0,
-    savingsPercent: denominator ? (savings / denominator) * 100 : 0,
+    needsPercent: percentOfRevenue(needs),
+    wantsPercent: percentOfRevenue(wants),
+    savingsPercent: percentOfRevenue(savings),
   };
 };
 

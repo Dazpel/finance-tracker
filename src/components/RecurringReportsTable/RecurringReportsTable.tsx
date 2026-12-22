@@ -17,14 +17,13 @@ import {
   TableHeader,
   TableRow,
 } from "@heroui/react";
-import { RecurringReportDataDTO, ReportDataDTO } from "utils/types";
-import { compressToEncodedURIComponent } from "lz-string";
+import { RecurringReportDataDTO } from "utils/types";
 import { VerticalDotsIcon } from "assets/icons/VerticalDotsIcon";
 
-type RowActions = "edit" | "delete" | "view";
+type RowActions = "delete" | "view";
 
 type TableRow = {
-  key: number;
+  id: string;
   name: string;
   inflow: number;
   outflow: number;
@@ -33,9 +32,8 @@ type TableRow = {
 
 type RecurringReportsTableProps = {
   reportData: RecurringReportDataDTO[];
-  handleOnView?: (encodedURI: string) => void;
-  handleOnEdit?: (encodedURI: string) => void;
-  handleOnDelete: (index: string) => Promise<void>;
+  handleOnView?: (reportId: string) => void;
+  handleOnDelete: (reportId: string) => Promise<void>;
 };
 
 const columns = [
@@ -62,13 +60,14 @@ const columns = [
 ];
 
 const rows = (data: RecurringReportDataDTO[]): TableRow[] => {
-  return data.map((report, index) => {
+  return data.map((report) => {
     return {
-      key: index,
+      id: report.id,
       name: report.reportName,
       inflow: report.inflow,
       outflow: report.outflow,
-      total: report.total,
+      // Not report.total: older reports were saved without its minus sign.
+      total: Number((report.inflow - report.outflow).toFixed(2)),
     };
   });
 };
@@ -76,50 +75,37 @@ const rows = (data: RecurringReportDataDTO[]): TableRow[] => {
 export default function RecurringReportsTable({
   reportData,
   handleOnDelete,
-  handleOnEdit,
   handleOnView,
 }: RecurringReportsTableProps) {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [reportIndexToDelete, setReportIndexToDelete] = useState<string | null>(
+  const [reportIdToDelete, setReportIdToDelete] = useState<string | null>(
     null
   );
     
-  const displayDeleteModal = useCallback(
-    (index: number) => {
-      setReportIndexToDelete(reportData[index].id);
-      setIsDeleteModalOpen(true);
-    },
-    [reportData]
-  );
+  const displayDeleteModal = useCallback((id: string) => {
+    setReportIdToDelete(id);
+    setIsDeleteModalOpen(true);
+  }, []);
 
   const handleActions = useCallback(
-    (index: number, action: RowActions) => {
+    (id: string, action: RowActions) => {
       switch (action) {
-        case "edit":
-          handleOnEdit &&
-            handleOnEdit(
-              compressToEncodedURIComponent(JSON.stringify(reportData[index]))
-            );
-          break;
         case "delete":
-          displayDeleteModal(index);
+          displayDeleteModal(id);
           break;
         case "view":
-          handleOnView &&
-            handleOnView(
-              compressToEncodedURIComponent(JSON.stringify(reportData[index]))
-            );
+          handleOnView?.(id);
           break;
         default:
           break;
       }
     },
-    [handleOnEdit, handleOnView, reportData, displayDeleteModal]
+    [handleOnView, displayDeleteModal]
   );
 
   const handleDelete = async () => {
-    if (reportIndexToDelete) {
-      await handleOnDelete(reportIndexToDelete);
+    if (reportIdToDelete) {
+      await handleOnDelete(reportIdToDelete);
       setIsDeleteModalOpen(false);
     }
   };
@@ -141,19 +127,13 @@ export default function RecurringReportsTable({
                 <DropdownMenu aria-label="dropdown options">
                   <DropdownItem
                     key="view button"
-                    onPress={() => handleActions(report.key, "view")}
+                    onPress={() => handleActions(report.id, "view")}
                   >
                     View
                   </DropdownItem>
                   <DropdownItem
-                    key="edit button"
-                    onPress={() => handleActions(report.key, "edit")}
-                  >
-                    Edit
-                  </DropdownItem>
-                  <DropdownItem
                     key="delete button"
-                    onPress={() => handleActions(report.key, "delete")}
+                    onPress={() => handleActions(report.id, "delete")}
                   >
                     Delete
                   </DropdownItem>
@@ -185,7 +165,7 @@ export default function RecurringReportsTable({
         </TableHeader>
         <TableBody items={rows(reportData)} emptyContent="No reports found.">
           {(item) => (
-            <TableRow key={item.key}>
+            <TableRow key={item.id}>
               {(columnKey) => (
                 <TableCell>{renderCell(item, columnKey)}</TableCell>
               )}

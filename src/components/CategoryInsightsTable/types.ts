@@ -14,13 +14,11 @@ export interface DateRange {
 export interface CategoryMonthlyChartProps {
   transactions: Array<Transaction>;
   selectedCategory: string;
-  dateRange: DateRange;
 }
 
 export interface UseCategoryMonthlyDataProps {
   transactions: Array<Transaction>;
   selectedCategory: string;
-  dateRange: DateRange;
 }
 
 export interface CategoryMonthlyDataResult {

@@ -35,15 +35,16 @@ export const formatMoney = (amount: number): string => moneyFormatter.format(amo
  * Maps a monthly report's stored totals to the In / Out / Net the hub shows.
  *
  * Reports store `expenses` as a NEGATIVE total and `total = revenue + expenses`
- * (see `lib/reports/draftReport.finalizeReportTotals`). "Out" is a spend
- * magnitude, so it takes the absolute value; "Net" keeps the signed total.
+ * (see `lib/reports/draftReport.finalizeReportTotals`). "Out" is spending
+ * as a positive number, negative when refunds exceed it (not Math.abs, which
+ * would show those refunds as spending); "Net" keeps the signed total.
  */
 export const buildMonthSummary = (
   report: { revenue: number; expenses: number; total: number } | null,
   label: string
 ): MonthSummary => ({
   in: report?.revenue ?? 0,
-  out: Math.abs(report?.expenses ?? 0),
+  out: 0 - (report?.expenses ?? 0),
   net: report?.total ?? 0,
   label,
 });

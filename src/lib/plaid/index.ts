@@ -1,1 +1,1 @@
-export { plaidClient, sessionOptions } from "./client";
+export { plaidClient } from "./client";

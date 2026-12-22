@@ -1,83 +1,33 @@
-"use client";
-
-import React, { use } from "react";
+import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import PageLoadError from "@components/LoadError/PageLoadError";
 import PageLoader from "@components/PageLoader/PageLoader";
-import RecurringTransactionsTable from "@components/RecurringTransactionsTable/RecurringTransactionsTable";
-import { useQuery } from "@tanstack/react-query";
-import { decodeQueryString, formatCreatedDate } from "utils/functions";
+import Unauthorized from "@components/Unauthorized/Unauthorized";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { getOwnedRecurringReport } from "@lib/reports/ownedReports/getOwnedRecurringReport";
+import RecurringDetailsPage from "./RecurringDetailsPage";
 
-const noop = () => {};
+type PageProps = {
+  searchParams: Promise<{ reportId?: string | string[] }>;
+};
 
-export default function Page(props: {
-  searchParams: Promise<{ data: string }>;
-}) {
-  const searchParams = use(props.searchParams);
-  const reportData = decodeQueryString(searchParams.data);
-  const { reportName, createdAt, id, inflow, outflow } = reportData;
+async function RecurringDetailsLoader({ searchParams }: PageProps) {
+  const { reportId } = await searchParams;
 
-  const { isPending, isError, data } = useQuery({
-    queryKey: ["recurringTransactionsData"],
-    queryFn: async () => {
-      const response = await fetch(
-        `/api/prisma/transactions/getRecurring?reportId=${id}`
-      );
-      const res = await response.json();
+  const user = await getAuthorizedSessionUser();
+  if (!user) return <Unauthorized />;
 
-      return res?.response?.data || [];
-    },
-  });
+  const report = await getOwnedRecurringReport(reportId, user.id);
+  if (!report.success) return <PageLoadError message="Could not load this report." />;
+  if (!report.data) notFound();
 
-  if (isPending) {
-    return <PageLoader />;
-  }
+  return <RecurringDetailsPage key={report.data.id} report={report.data} />;
+}
 
+export default function Page({ searchParams }: PageProps) {
   return (
-    <div className="flex flex-col gap-4">
-      <h3 className="text-xl font-semibold mb-4">Details</h3>
-      <div className="flex flex-col gap-2">
-        <p className="font-bold">
-          Report Name: <span className="font-normal">{reportName}</span>
-        </p>
-        <p className="font-bold">
-          Created At:{" "}
-          <span className="font-normal">{formatCreatedDate(createdAt)}</span>
-        </p>
-        {isError && (
-          <p className="mb-4 text-danger">
-            There was an error fetching details
-          </p>
-        )}
-        <div className="flex flex-col gap-4">
-          {data?.outflowTransactions.length > 0 && (
-            <div className="flex flex-col gap-4 mt-2">
-              <p className="font-bold">
-                Monthly outflows: <span className="font-normal">{outflow}</span>
-              </p>
-              <RecurringTransactionsTable
-                transactions={data.outflowTransactions}
-                onUpdate={noop}
-                onEdit={noop}
-                tableMode="view"
-                flowType="outflows"
-              />
-            </div>
-          )}
-          {data?.inflowTransactions.length > 0 && (
-            <div className="flex flex-col gap-4 mt-8">
-              <p className="font-bold">
-                Monthly inflows: <span className="font-normal">{inflow}</span>
-              </p>
-              <RecurringTransactionsTable
-                transactions={data.inflowTransactions}
-                onUpdate={noop}
-                onEdit={noop}
-                tableMode="view"
-                flowType="inflows"
-              />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    <Suspense fallback={<PageLoader />}>
+      <RecurringDetailsLoader searchParams={searchParams} />
+    </Suspense>
   );
 }

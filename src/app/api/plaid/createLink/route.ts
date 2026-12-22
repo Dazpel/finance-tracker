@@ -1,42 +1,37 @@
 import { plaidClient } from "@lib/plaid";
 import prisma from "@lib/prisma/prismaClient";
-import { CountryCode, Products } from "plaid";
+import { CountryCode, Products } from "plaid/legacy";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { isUuid } from "@lib/validation/uuidSchemas";
+import { toLoggableError } from "utils/errorLogging";
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(options);
+    const user = await getAuthorizedSessionUser();
 
-    if (!session?.user?.email) {
+    if (!user) {
       return NextResponse.json(
         { success: false, error: "Unauthorized" },
         { status: 401 }
       );
     }
 
-    const { updateMode, plaidAccountId } = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body) {
+      return NextResponse.json({ success: false, error: "Invalid request" }, { status: 400 });
+    }
+
+    const updateMode = Boolean(body.updateMode);
+    const plaidAccountId: unknown = body.plaidAccountId;
 
     let accessToken: string | undefined;
 
     if (updateMode) {
-      if (!plaidAccountId) {
+      if (!isUuid(plaidAccountId)) {
         return NextResponse.json(
-          { success: false, error: "plaidAccountId is required" },
+          { success: false, error: "Invalid plaidAccountId" },
           { status: 400 }
-        );
-      }
-
-      const user = await prisma.user.findUnique({
-        where: { email: session.user.email },
-        select: { id: true },
-      });
-
-      if (!user) {
-        return NextResponse.json(
-          { success: false, error: "Unauthorized" },
-          { status: 401 }
         );
       }
 
@@ -78,7 +73,7 @@ export async function POST(request: Request) {
       expires_at: tokenResponse.data.expiration
     });
   } catch (error) {
-    console.error("Plaid link token creation error:", error);
+    console.error("Plaid link token creation error:", toLoggableError(error));
     return NextResponse.json(
       { success: false, error: "Failed to create connection link" },
       { status: 500 }

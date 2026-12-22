@@ -1,8 +1,11 @@
+import { revalidateTag } from "next/cache";
 import { after, NextResponse } from "next/server";
 import prisma from "@lib/prisma/prismaClient";
+import { accountsCacheTag } from "@lib/plaid/accountsCacheTag";
 import { verifyPlaidWebhook } from "@lib/plaid/verifyWebhook";
 import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
 import { checkThresholdsAndNotify } from "@lib/notifications/thresholdCheck";
+import { toLoggableError } from "utils/errorLogging";
 
 type WebhookBody = {
   webhook_type?: string;
@@ -66,7 +69,7 @@ export async function POST(request: Request) {
       } catch (error) {
         console.error(
           `Plaid sync failed for account=${accountId} code=${webhook_code}:`,
-          error
+          toLoggableError(error)
         );
         return;
       }
@@ -87,6 +90,16 @@ export async function POST(request: Request) {
     });
   } else {
     console.log(`Plaid webhook [${webhook_type}/${webhook_code}] item=${item_id}`);
+
+    // ITEM webhooks (ERROR, LOGIN_REPAIRED, ...) change the connection status that
+    // getAccountsData caches, often from outside the user's current session.
+    if (webhook_type === "ITEM" && item_id) {
+      const account = await prisma.plaidAccount.findUnique({
+        where: { itemId: item_id },
+        select: { userId: true },
+      });
+      if (account) revalidateTag(accountsCacheTag(account.userId), { expire: 0 });
+    }
   }
 
   return NextResponse.json({ received: true });

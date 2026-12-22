@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import prisma from "@lib/prisma/prismaClient";
-import { categorizeForUser, MIN_TRANSACTION_DATE } from "@lib/ai/categorizeForUser";
+import {
+  categorizeForUser,
+  emptySourceCounts,
+  MIN_TRANSACTION_DATE,
+} from "@lib/ai/categorizeForUser";
 import { upsertCurrentMonthDraftReport } from "@lib/reports/draftReport";
 import { checkThresholdsAndNotify } from "@lib/notifications/thresholdCheck";
 
@@ -56,6 +60,7 @@ export async function POST(request: Request) {
     let totalUpdated = 0;
     let totalFailed = 0;
     let usersTouched = 0;
+    const bySource = emptySourceCounts();
 
     for (const userId of userIds) {
       const remaining = MAX_ROWS_PER_RUN - totalUpdated - totalFailed;
@@ -64,6 +69,10 @@ export async function POST(request: Request) {
       const result = await categorizeForUser(userId, { maxRows: remaining });
       totalUpdated += result.updated;
       totalFailed += result.failed;
+      bySource.lookup += result.bySource.lookup;
+      bySource.signal += result.bySource.signal;
+      bySource.ai += result.bySource.ai;
+      bySource.fallback += result.bySource.fallback;
 
       if (result.updated > 0) {
         usersTouched++;
@@ -81,11 +90,12 @@ export async function POST(request: Request) {
     }
 
     console.log(
-      `Categorized ${totalUpdated} rows across ${usersTouched} users (failed: ${totalFailed}).`
+      `Categorized ${totalUpdated} rows across ${usersTouched} users (failed: ${totalFailed}). ` +
+        `bySource lookup=${bySource.lookup} signal=${bySource.signal} ai=${bySource.ai} fallback=${bySource.fallback}`
     );
 
     return NextResponse.json(
-      { processed: totalUpdated, failed: totalFailed, users: usersTouched },
+      { processed: totalUpdated, failed: totalFailed, users: usersTouched, bySource },
       { status: 200 }
     );
   } catch (error) {

@@ -1,8 +1,9 @@
 import { plaidClient } from "@lib/plaid";
-import { CountryCode, Products } from "plaid";
+import { CountryCode, Products } from "plaid/legacy";
 import { z } from "zod";
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
+import { toLoggableError } from "utils/errorLogging";
 
 // connectionId is a PlaidAccount id (uuid). Optional: absent body = "new connection".
 const BodySchema = z.object({
@@ -77,7 +78,7 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    console.error("[/api/mobile/plaid/create-link-token]", error);
+    console.error("[/api/mobile/plaid/create-link-token]", toLoggableError(error));
     return Response.json(
       { success: false, error: "Failed to create connection link" },
       { status: 500 }

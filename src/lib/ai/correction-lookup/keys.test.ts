@@ -48,4 +48,23 @@ describe("makeCorrectionKey", () => {
       makeCorrectionKey({ merchantName: "POS DEBIT", name: "x", amount: -1 }),
     ).toBeNull();
   });
+
+  it("does not treat merchants that merely start with a generic prefix as generic", () => {
+    for (const merchantName of ["Squarespace", "Postmates", "Poshmark"]) {
+      expect(
+        makeCorrectionKey({ merchantName, name: "x", amount: 5 }),
+      ).toBe(`${merchantName.toLowerCase()}|out`);
+    }
+  });
+  it("still treats Square / POS passthroughs as generic", () => {
+    for (const merchantName of ["SQ *CAFE", "SQ*CAFE", "POS DEBIT", "Payment Thank You", "Transfer to Savings"]) {
+      expect(makeCorrectionKey({ merchantName, name: "x", amount: 5 })).toBeNull();
+    }
+  });
+  it("never learns from person-to-person payment apps", () => {
+    for (const merchantName of ["Venmo", "Zelle payment to Ana", "Cash App*Ana", "PayPal"]) {
+      expect(makeCorrectionKey({ merchantName, name: "x", amount: 40 })).toBeNull();
+    }
+    expect(makeCorrectionKey({ merchantName: "PayPal *Netflix", name: "x", amount: 15 })).toBe("paypal *netflix|out");
+  });
 });

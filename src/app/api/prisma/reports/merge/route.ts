@@ -1,17 +1,12 @@
-import { options } from "@api/auth/[...nextauth]/options";
 import { mergeReports } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
 import prisma from "@lib/prisma/prismaClient";
 import { isUuid } from "@lib/validation/uuidSchemas";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 export async function POST(request: Request) {
-  const session = await getServerSession(options);
-
-  if (!session?.user?.email) {
-    return Response.json(
-      { success: false, error: "Unauthenticated" },
-      { status: 401 }
-    );
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const res = await request.json();
@@ -32,26 +27,15 @@ export async function POST(request: Request) {
     );
   }
 
-  try {
-    const response = await mergeReports(
-      prisma,
-      reportId_1,
-      reportId_2,
-      session.user.email
+  const response = await mergeReports(prisma, reportId_1, reportId_2, user.email);
+
+  if (!response.success) {
+    // `error` is a fixed, client-safe message (see PrismaResponse).
+    return Response.json(
+      { success: false, error: response.error ?? "Failed to merge reports" },
+      { status: response.status ?? 500 }
     );
-
-    if (!response.success) {
-      return Response.json({
-        success: false,
-        error: "Failed to merge reports",
-      });
-    }
-
-    return Response.json({ success: true });
-  } catch (error) {
-    return Response.json({
-      success: false,
-      error: error,
-    });
   }
+
+  return Response.json({ success: true });
 }

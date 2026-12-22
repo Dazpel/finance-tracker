@@ -4,7 +4,6 @@ import React, { Suspense, useEffect, useMemo, useState } from "react";
 import ReportCard, { ReportData } from "@components/ReportCard/ReportCard";
 import { Button, Divider, Input, Tooltip } from "@heroui/react";
 import SwapIcon from "assets/icons/SwapIcon";
-import { decodeQueryString } from "utils/functions";
 
 type ReportsToCompare = {
   [key: string]: ReportData;

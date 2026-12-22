@@ -2,11 +2,12 @@
 const nextConfig = {
   reactCompiler: true,
   cacheComponents: true,
+  partialPrefetching: true,
   cacheLife: {
     accounts: {
       stale: 3600,
       revalidate: 1800,
-      expire: 86400,
+      expire: 3600,
     },
   },
 }

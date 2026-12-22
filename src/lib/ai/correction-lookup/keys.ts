@@ -1,5 +1,5 @@
 import type { Flow } from "./types";
-import { GENERIC_MERCHANT } from "./constants";
+import { GENERIC_MERCHANT, PEER_PAYMENT_APP } from "./constants";
 
 // Stored Plaid convention: expenses POSITIVE, revenue/deposits NEGATIVE.
 // Money in (inflow) ⇔ amount < 0. Matches the web UI (`amount < 0` is income),
@@ -28,6 +28,6 @@ export function makeCorrectionKey(input: {
 }): string | null {
   const merchant = normalizeMerchant(input.merchantName, input.name);
   if (!merchant) return null;
-  if (GENERIC_MERCHANT.test(merchant)) return null;
+  if (GENERIC_MERCHANT.test(merchant) || PEER_PAYMENT_APP.test(merchant)) return null;
   return `${merchant}|${flowOf(input.amount)}`;
 }

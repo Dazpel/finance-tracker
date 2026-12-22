@@ -2,6 +2,10 @@ import 'server-only';
 
 import prisma from '@lib/prisma/prismaClient';
 import { getAuthorizedSessionUser } from '@lib/auth/getAuthorizedSessionUser';
+import { OPEN_REPORT_STATUSES } from '@lib/reports/constants';
+import { monthDateRange } from '@lib/reports/draftReport';
+import { toReportTransaction } from '@lib/reports/toReportTransaction';
+import { isTransfer } from '@lib/reports/transfers/isTransfer';
 import { isUuid } from '@lib/validation/uuidSchemas';
 import { ReportType } from '@generated/prisma/browser';
 import { ReportTypeSchema } from './schemas';
@@ -34,9 +38,25 @@ async function getReportInsights(
 
   const report = await prisma.report.findFirst({
     where: { id: reportId, userId, reportType: type.data },
-    select: { reportName: true },
+    select: { reportName: true, status: true, month: true, year: true },
   });
   if (!report) return { status: 'not-found' };
+
+  // An open month has no frozen rows yet. Use its live ones, counting the same rows
+  // as its totals do (computeReportTotals).
+  const { reportName, status, month, year } = report;
+  if (OPEN_REPORT_STATUSES.includes(status) && month != null && year != null) {
+    const rows = await prisma.syncedTransaction.findMany({
+      where: { userId, userSoftDeleted: false, date: monthDateRange({ month, year }) },
+      orderBy: { date: 'desc' },
+    });
+    const counted = rows.filter((row) => !isTransfer(row));
+    return {
+      status: 'ok',
+      reportName,
+      transactions: counted.map((row) => toReportTransaction(row, reportId)),
+    };
+  }
 
   // An annual report owns no transactions itself; they belong to its monthly reports.
   const transactions = await prisma.transaction.findMany({
@@ -49,7 +69,7 @@ async function getReportInsights(
     orderBy: { date: 'desc' },
   });
 
-  return { status: 'ok', reportName: report.reportName, transactions };
+  return { status: 'ok', reportName, transactions };
 }
 
 export async function getInsightsData(params: InsightsSearchParams): Promise<InsightsData> {

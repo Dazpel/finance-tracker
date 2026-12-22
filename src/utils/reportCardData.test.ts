@@ -27,6 +27,15 @@ describe('buildReportCardData', () => {
     expect(data.total).toBe(4.22);
   });
 
+  it('counts every revenue row by size, like the server', () => {
+    const data = buildReportCardData(
+      { a: new Set(['revenue']), b: new Set(['revenue']), c: new Set(['groceries']) },
+      [tx('a', -100), tx('b', 25), tx('c', 10)]
+    );
+    expect(data.revenue).toBe(-125);
+    expect(data.total).toBe(115);
+  });
+
   it('ignores unrecognized categories', () => {
     const data = buildReportCardData({ a: new Set(['travel']) }, [tx('a', 10)]);
     expect(data.expenses === 0).toBe(true);

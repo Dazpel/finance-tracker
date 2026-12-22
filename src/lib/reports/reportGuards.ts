@@ -39,8 +39,9 @@ export const getMergeBlockReason = (
   return null;
 };
 
-// Pure. Every requested child id must resolve to one of the caller's monthly
-// reports (the caller filters by userId + reportType before passing `found`).
+// Pure. Every requested child id must resolve to one of the caller's approved
+// monthly reports (the caller filters by userId, reportType and status before
+// passing `found`).
 export const getAnnualBlockReason = (
   requestedIds: string[],
   foundIds: string[]

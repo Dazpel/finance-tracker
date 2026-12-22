@@ -1,16 +1,13 @@
 import { PrismaClient, ReportStatus, ReportType } from "@generated/prisma/client";
 import { REPORT_CHANGED } from "@lib/reports/constants";
-import {
-  monthDateRange,
-  resolveAmount,
-  resolveCategory,
-} from "@lib/reports/draftReport";
+import { monthDateRange } from "@lib/reports/draftReport";
 import { recomputeFrozenReportTotals } from "@lib/reports/recomputeFrozenReportTotals";
 import { getAnnualBlockReason, getMergeBlockReason } from "@lib/reports/reportGuards";
 import { saveApprovedReport } from "@lib/reports/saveApprovedReport";
 import { saveOpenReport } from "@lib/reports/saveOpenReport";
 import { sumRecurringTotals } from "@lib/reports/sumRecurringTotals";
 import { sumReportTotals } from "@lib/reports/sumReportTotals";
+import { toReportTransaction } from "@lib/reports/toReportTransaction";
 import type {
   LoadedReport,
   RecurringReportInput,
@@ -165,19 +162,7 @@ export const getTransactions = async (
         });
 
         transactions = {
-          transactions: synced.map((t) => ({
-            id: t.id,
-            reportId: report.id,
-            userId: report.userId,
-            account_id: t.account_id,
-            transaction_id: t.transaction_id,
-            name: t.name?.trim() ? t.name : (t.merchant_name ?? ""),
-            amount: resolveAmount(t),
-            date: t.date,
-            category: [resolveCategory(t)],
-            notes: t.notes,
-            createdAt: t.createdAt,
-          })),
+          transactions: synced.map((row) => toReportTransaction(row, report.id)),
         };
       } else {
         transactions = report ? { transactions: report.transactions } : null;
@@ -561,6 +546,8 @@ export const createAnnualReport = async (
         id: { in: ids },
         userId: user.id,
         reportType: ReportType.MONTHLY,
+        // Open months have no frozen rows yet and their totals still change.
+        status: ReportStatus.APPROVED,
       },
     });
 

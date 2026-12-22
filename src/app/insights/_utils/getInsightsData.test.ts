@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getUser, findReport, findFirstTransaction, findTransactions } = vi.hoisted(() => ({
+const { getUser, findReport, findFirstTransaction, findTransactions, findSynced } = vi.hoisted(() => ({
   getUser: vi.fn(),
   findReport: vi.fn(),
   findFirstTransaction: vi.fn(),
   findTransactions: vi.fn(),
+  findSynced: vi.fn(),
 }));
 
 vi.mock('server-only', () => ({}));
@@ -13,9 +14,14 @@ vi.mock('@lib/prisma/prismaClient', () => ({
   default: {
     report: { findFirst: findReport },
     transaction: { findFirst: findFirstTransaction, findMany: findTransactions },
+    syncedTransaction: { findMany: findSynced },
   },
 }));
 
+import { computeReportTotals } from '@lib/reports/draftReport';
+import { syncedRow } from '@lib/reports/testing/fixtures';
+import type { SyncedTransaction, Transaction } from '@generated/prisma/client';
+import { calculateFiftyThirtyTwenty } from 'utils/insights';
 import { getInsightsData } from './getInsightsData';
 
 const REPORT_ID = '3f0c1a52-8a5e-4c1b-9d59-0d3c5a7f1e11';
@@ -64,6 +70,26 @@ describe('getInsightsData', () => {
     });
     expect(findTransactions.mock.calls[0][0].where).toEqual({ userId: 'user-1', reportId: REPORT_ID });
     expect(result).toMatchObject({ report: { status: 'ok', reportName: 'January' } });
+  });
+
+  it.each(['DRAFT', 'PENDING_APPROVAL'])('uses the live rows its totals count for a %s month', async (status) => {
+    const rows = [
+      syncedRow(1, { userAmountOverride: 7 }),
+      syncedRow(2, { userCategoryOverride: 'Revenue', amount: -100 }),
+      syncedRow(3, { category: ['Payment', 'Credit Card'], amount: 900 }),
+    ];
+    findReport.mockResolvedValue({ reportName: 'November', status, month: 11, year: 2025 });
+    findSynced.mockResolvedValue(rows);
+
+    const result = await getInsightsData({ reportId: REPORT_ID, reportType: 'MONTHLY' });
+
+    expect(findSynced.mock.calls[0][0].where).toMatchObject({ userId: 'user-1', userSoftDeleted: false });
+    expect(findTransactions).not.toHaveBeenCalled();
+    const transactions = result.status === 'ok' && result.report?.status === 'ok' ? result.report.transactions : [];
+    const { revenue, expenses } = calculateFiftyThirtyTwenty(transactions as Transaction[]);
+    const totals = computeReportTotals(rows as unknown as SyncedTransaction[]);
+    expect({ revenue, expenses: -expenses }).toEqual({ revenue: totals.revenue, expenses: totals.expenses });
+    expect(totals.expenses).toBe(-7);
   });
 
   it('scopes the child reports of an annual report by user', async () => {

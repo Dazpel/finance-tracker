@@ -19,8 +19,14 @@ export const buildReportCardData = (
     if (!defaultCategories.includes(category)) continue;
 
     const amount = transactions.find((t) => t.transaction_id === transactionId)?.amount || 0;
+    if (category === 'revenue') {
+      // By size, like the server: a money-out row marked as revenue still adds to it.
+      // Kept negative, the direction money in has here.
+      categoryValues.revenue -= Math.abs(amount);
+      continue;
+    }
     categoryValues[category] += amount;
-    if (category !== 'revenue') totalExpenses += amount;
+    totalExpenses += amount;
   }
 
   return {

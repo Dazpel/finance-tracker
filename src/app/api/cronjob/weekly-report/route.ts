@@ -33,6 +33,13 @@ const buildPeriodLabel = (month: number, year: number): string =>
 export async function POST(request: Request) {
   const initTimer = Date.now();
   try {
+    if (!process.env.CRON_SECRET) {
+      console.error("CRON_SECRET is not configured");
+      return NextResponse.json(
+        { message: "Server misconfiguration" },
+        { status: 500 }
+      );
+    }
     if (
       request.headers.get("Authorization") !==
       `Bearer ${process.env.CRON_SECRET}`
@@ -110,7 +117,8 @@ export async function POST(request: Request) {
       await sendWeeklyReportEmail(
         user.email,
         breakdown,
-        Math.abs(report.expenses),
+        // Stored negative; spending is positive, or negative for a net refund.
+        -report.expenses,
         Math.abs(report.revenue),
         periodLabel
       );
@@ -118,8 +126,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ status: 200 });
   } catch (error) {
-    console.log(error);
-    return NextResponse.json({ status: 500 });
+    console.error(error);
+    return NextResponse.json({ status: 500 }, { status: 500 });
   } finally {
     console.log(`Time taken: ${Date.now() - initTimer}ms`);
   }

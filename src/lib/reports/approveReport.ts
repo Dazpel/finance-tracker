@@ -1,12 +1,18 @@
 import prisma from "@lib/prisma/prismaClient";
 import { ReportStatus, ReportType } from "@generated/prisma/browser";
+import { hasLostAllRows, isSameTotals } from "./compareTotals";
+import { TOTALS_CHANGED } from "./constants";
 import {
   computeReportTotals,
   isMonthFullyPast,
   monthDateRange,
   resolveAmount,
   resolveCategory,
+  type Totals,
 } from "./draftReport";
+import { lockReport } from "./lockReport";
+import { REPORT_TOTALS_SELECT } from "./ownedReports/constants";
+import { isTransfer } from "./transfers/isTransfer";
 
 export type ApproveReportResult =
   | {
@@ -18,13 +24,23 @@ export type ApproveReportResult =
       ok: false;
       message: string;
       httpStatus: number;
+      code?: string;
     };
 
+const ALREADY_APPROVED: ApproveReportResult = {
+  ok: false,
+  message: "Report is already APPROVED",
+  httpStatus: 409,
+};
+
+// `displayedTotals`: what the client showed to the user, if it sent it. Only
+// compared, never stored.
 export async function approveReport(params: {
   userId: string;
   reportId: string;
+  displayedTotals?: Partial<Totals>;
 }): Promise<ApproveReportResult> {
-  const { userId, reportId } = params;
+  const { userId, reportId, displayedTotals = {} } = params;
 
   const report = await prisma.report.findUnique({
     where: { id: reportId },
@@ -42,13 +58,7 @@ export async function approveReport(params: {
       httpStatus: 400,
     };
   }
-  if (report.status === ReportStatus.APPROVED) {
-    return {
-      ok: false,
-      message: "Report is already APPROVED",
-      httpStatus: 409,
-    };
-  }
+  if (report.status === ReportStatus.APPROVED) return ALREADY_APPROVED;
   if (report.status === ReportStatus.DRAFT) {
     return {
       ok: false,
@@ -81,34 +91,62 @@ export async function approveReport(params: {
     };
   }
 
-  const synced = await prisma.syncedTransaction.findMany({
-    where: {
-      userId: report.userId,
-      userSoftDeleted: false,
-      date: monthDateRange(target),
-    },
-  });
-
-  const totals = computeReportTotals(synced);
-  const approvedAt = new Date();
-
-  try {
-    await prisma.$transaction(async (tx) => {
-      const updated = await tx.report.updateMany({
-        where: { id: report.id, status: ReportStatus.PENDING_APPROVAL },
-        data: {
-          status: ReportStatus.APPROVED,
-          approvedAt,
-          ...totals,
-        },
+  // Returning (not throwing) commits: a mismatch must keep the fresh totals.
+  return prisma.$transaction(
+    async (tx): Promise<ApproveReportResult> => {
+      const locked = await lockReport(tx, {
+        id: reportId,
+        userId,
+        statuses: [ReportStatus.PENDING_APPROVAL],
       });
-      if (updated.count !== 1) {
-        throw new Error("ALREADY_APPROVED");
+      if (!locked) return ALREADY_APPROVED;
+
+      const stored = await tx.report.findUniqueOrThrow({
+        where: { id: reportId, userId },
+        select: REPORT_TOTALS_SELECT,
+      });
+      const rows = await tx.syncedTransaction.findMany({
+        where: { userId, date: monthDateRange(target) },
+      });
+
+      if (hasLostAllRows(stored, rows.length)) {
+        return {
+          ok: false,
+          message:
+            "This report cannot be approved because none of its transactions are left, usually after a bank connection was removed. Its totals were kept.",
+          httpStatus: 409,
+        };
       }
+
+      const totals = computeReportTotals(rows);
+      if (!isSameTotals(totals, stored) || !isSameTotals(displayedTotals, totals)) {
+        await tx.report.updateMany({
+          where: { id: reportId, userId, status: ReportStatus.PENDING_APPROVAL },
+          data: totals,
+        });
+        return {
+          ok: false,
+          message: "The totals of this report changed. Review the new totals and approve again.",
+          httpStatus: 409,
+          code: TOTALS_CHANGED,
+        };
+      }
+
+      const approvedAt = new Date();
+      await tx.report.updateMany({
+        where: { id: reportId, userId, status: ReportStatus.PENDING_APPROVAL },
+        data: { status: ReportStatus.APPROVED, approvedAt, ...totals },
+      });
+
+      // Frozen Transaction rows only keep the resolved label, not the Plaid path,
+      // so a later recompute (edit/merge) could not tell a transfer apart. Leave
+      // own-account transfers and card payments out of the snapshot so frozen
+      // totals stay equal to what computeReportTotals produced here.
+      const snapshotRows = rows.filter((t) => !t.userSoftDeleted && !isTransfer(t));
       await tx.transaction.createMany({
-        data: synced.map((t) => ({
-          reportId: report.id,
-          userId: report.userId,
+        data: snapshotRows.map((t) => ({
+          reportId,
+          userId,
           account_id: t.account_id,
           transaction_id: t.transaction_id,
           name: t.name?.trim() ? t.name : (t.merchant_name ?? ""),
@@ -118,21 +156,13 @@ export async function approveReport(params: {
           notes: t.notes,
         })),
       });
-    });
-  } catch (e) {
-    if (e instanceof Error && e.message === "ALREADY_APPROVED") {
-      return {
-        ok: false,
-        message: "Report is already APPROVED",
-        httpStatus: 409,
-      };
-    }
-    throw e;
-  }
 
-  return {
-    ok: true,
-    report: { id: report.id, status: "APPROVED", approvedAt },
-    transactionsAdded: synced.length,
-  };
+      return {
+        ok: true,
+        report: { id: reportId, status: "APPROVED", approvedAt },
+        transactionsAdded: snapshotRows.length,
+      };
+    },
+    { timeout: 30000 }
+  );
 }

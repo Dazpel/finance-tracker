@@ -2,6 +2,7 @@
 
 import { Card, CardHeader, CardBody, Divider, Progress } from "@heroui/react";
 import { DateRange } from "../DateRangePicker/DateRangePicker";
+import { formatSpending, isNetRefund } from "../../utils/formatSpending";
 import {
   FiftyThirtyTwentySummary,
   fiftyThirtyTwentyTargets,
@@ -38,7 +39,7 @@ const formatDateRange = (dateRange?: DateRange | null) => {
 };
 
 const getProgressColor = (percent: number, target: number, isSavings = false) => {
-  // Negative percentages always indicate danger (loss/overspending)
+  // Only savings get here with a negative percentage: a loss
   if (percent < 0) {
     return "danger";
   }
@@ -132,7 +133,13 @@ export default function FiftyThirtyTwentyCard({
           </div>
           <div>
             <p className="text-xs uppercase text-gray-500">Expenses</p>
-            <p className="text-xl font-semibold">{formatCurrency(summary.expenses)}</p>
+            <p
+              className={`text-xl font-semibold ${
+                isNetRefund(summary.expenses) ? "text-green-600" : ""
+              }`}
+            >
+              {formatSpending(summary.expenses, formatCurrency)}
+            </p>
           </div>
           <div>
             <p className="text-xs uppercase text-gray-500">Savings / Profit</p>
@@ -150,9 +157,11 @@ export default function FiftyThirtyTwentyCard({
         ) : (
           <div className="space-y-4">
             {rows.map((row) => {
+              // Needs or wants whose refunds exceed the spending use none of the target
+              const isRefund = !row.isSavings && isNetRefund(row.amount);
               // Calculate progress relative to target percentage
               // e.g., 48.2% of 50% target = 96.4% filled
-              const progressValue = row.target > 0 
+              const progressValue = row.target > 0 && !isRefund
                 ? Math.min((Math.abs(row.percent) / row.target) * 100, 100)
                 : 0;
 
@@ -166,9 +175,15 @@ export default function FiftyThirtyTwentyCard({
                       </p>
                     </div>
                     <div className="text-right">
-                      <p className="font-semibold">{formatCurrency(row.amount)}</p>
+                      <p className={`font-semibold ${isRefund ? "text-green-600" : ""}`}>
+                        {row.isSavings
+                          ? formatCurrency(row.amount)
+                          : formatSpending(row.amount, formatCurrency)}
+                      </p>
                       <p className="text-xs text-gray-500">
-                        {row.percent.toFixed(1)}% of income · {getDifferenceCopy(row.percent, row.target, row.isSavings)}
+                        {isRefund
+                          ? "Net refund"
+                          : `${row.percent.toFixed(1)}% of income · ${getDifferenceCopy(row.percent, row.target, row.isSavings)}`}
                       </p>
                     </div>
                   </div>
@@ -176,7 +191,7 @@ export default function FiftyThirtyTwentyCard({
                     maxValue={100}
                     value={progressValue}
                     aria-label={`${row.label} allocation`}
-                    color={getProgressColor(row.percent, row.target, row.isSavings)}
+                    color={isRefund ? "success" : getProgressColor(row.percent, row.target, row.isSavings)}
                   />
                 </div>
               );

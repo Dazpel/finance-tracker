@@ -1,7 +1,7 @@
 import { plaidClient } from "./client";
 import prisma from "@lib/prisma/prismaClient";
 import { Prisma, type PlaidAccount, type PlaidCursor } from "@generated/prisma/client";
-import type { RemovedTransaction, Transaction } from "plaid";
+import type { RemovedTransaction, Transaction } from "plaid/legacy";
 import { upsertCurrentMonthDraftReport } from "@lib/reports/draftReport";
 import { CARRIED_SELECT } from "./carryover/constants";
 import {

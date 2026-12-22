@@ -9,11 +9,13 @@ import {
   TableRow,
 } from "@heroui/react";
 import { useWindowHeight } from "@components/hooks/useWindowHeight";
+import { formatReportValue, isNetRefundValue } from "./formatReportValue";
 
 type TableRow = {
   key: number;
   category: string;
-  amount: number;
+  amount: string;
+  isNetRefund: boolean;
 };
 
 export type ReportData = {
@@ -42,24 +44,13 @@ const columns = [
   },
 ];
 
-const formatValue = (key: string, value: number) => {
-  if (key === "expenses" || key === "total") {
-    return value;
-  }
-  return Number(Math.abs(value).toFixed(2));
-};
-
-const rows = (data: ReportData): TableRow[] => {
-  return Object.entries(data).map(([key, value], index) => {
-    const formattedValue = formatValue(key, value);
-
-    return {
-      key: index,
-      category: key,
-      amount: formattedValue,
-    };
-  });
-};
+const rows = (data: ReportData): TableRow[] =>
+  Object.entries(data).map(([key, value], index) => ({
+    key: index,
+    category: key,
+    amount: formatReportValue(key, value),
+    isNetRefund: isNetRefundValue(key, value),
+  }));
 
 export default function ReportCard({
   actionButtonText = "Create Report",
@@ -77,25 +68,24 @@ export default function ReportCard({
     return deviceHeight !== undefined && deviceHeight < 600 ? "relative" : position;
   }, [deviceHeight, fixedPosition]);
 
-  const formatNumber = (value: number) => {
-    return value % 1 !== 0 ? value.toFixed(2) : value;
-  };
-  
   const renderCell = React.useCallback(
     (item: TableRow, columnKey: React.Key) => {
       const boldedArray = ["expenses", "total", "revenue"];
-      const cellValue = item[columnKey as keyof TableRow] as string;
       switch (columnKey) {
         case "category":
-          const isBolded = boldedArray.includes(cellValue);
+          const isBolded = boldedArray.includes(item.category);
           return isBolded ? (
-            <span className="font-bold capitalize">{cellValue}</span>
+            <span className="font-bold capitalize">{item.category}</span>
           ) : (
-            <span className="capitalize">{cellValue}</span>
+            <span className="capitalize">{item.category}</span>
           );
 
         default:
-          return formatNumber(cellValue as unknown as number) || cellValue;
+          return item.isNetRefund ? (
+            <span className="text-green-600">{item.amount}</span>
+          ) : (
+            item.amount
+          );
       }
     },
     []

@@ -7,7 +7,7 @@
  */
 import { plaidClient } from "../src/lib/plaid";
 import prisma from "../src/lib/prisma/prismaClient";
-import { SandboxItemFireWebhookRequestWebhookCodeEnum, WebhookType } from "plaid";
+import { SandboxItemFireWebhookRequestWebhookCodeEnum, WebhookType } from "plaid/legacy";
 
 const main = async () => {
   const accounts = await prisma.plaidAccount.findMany({

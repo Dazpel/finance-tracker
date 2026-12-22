@@ -1,6 +1,7 @@
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 // Relative import — the accounts page dir has no path alias.
 import { getAccountsData } from "../../../../accounts/getAccountsData";
+import { toLoggableError } from "utils/errorLogging";
 
 export async function GET(request: Request) {
   const auth = await requireMobileUser(request);
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
     );
     return Response.json({ success: true, response: { accounts } });
   } catch (error) {
-    console.error("[/api/mobile/plaid/accounts]", error);
+    console.error("[/api/mobile/plaid/accounts]", toLoggableError(error));
     // Degrade gracefully — the feed works without chips.
     return Response.json({ success: true, response: { accounts: [] } });
   }

@@ -27,11 +27,28 @@ const PER_CATEGORY_CAP = 6;
 // categorizing them now would burn tokens with no downstream effect.
 export const MIN_TRANSACTION_DATE = "2026-04-01";
 
+// Rows written per resolution tier. `fallback` = the model skipped the row and
+// it was defaulted to Others (persisted with source 'ai').
+export type CategorizeSourceCounts = {
+  lookup: number;
+  signal: number;
+  ai: number;
+  fallback: number;
+};
+
 export type CategorizeForUserResult = {
   updated: number;
   failed: number;
   pendingCount: number;
+  bySource: CategorizeSourceCounts;
 };
+
+export const emptySourceCounts = (): CategorizeSourceCounts => ({
+  lookup: 0,
+  signal: 0,
+  ai: 0,
+  fallback: 0,
+});
 
 // Pulls all uncategorized SyncedTransaction rows for `userId`, runs the AI
 // categorization in chunks, and writes back via prisma.syncedTransaction.updateMany.
@@ -63,24 +80,29 @@ export async function categorizeForUser(
   });
 
   if (pending.length === 0) {
-    return { updated: 0, failed: 0, pendingCount: 0 };
+    return { updated: 0, failed: 0, pendingCount: 0, bySource: emptySourceCounts() };
   }
 
   // Ground truth = actively-chosen categories only: synced rows the user
   // explicitly corrected (categorySource 'user'), plus manually-authored
   // report transactions (account_id = LOCAL_ACCOUNT_ID). Passively-approved
   // AI guesses are deliberately excluded so we never learn from machine error.
+  // Synced corrections use updatedAt as recency: it moves when the user
+  // re-corrects a row, while createdAt is when Plaid first synced it. It also
+  // moves on unrelated writes (notes, Plaid MODIFIED), so it is an
+  // approximation of "corrected at" — there is no dedicated column.
   const [syncedCorrections, manualTxns] = await Promise.all([
     prisma.syncedTransaction.findMany({
       where: { userId, categorySource: "user", userSoftDeleted: false },
-      orderBy: { createdAt: "desc" },
+      orderBy: { updatedAt: "desc" },
       take: GROUND_TRUTH_LIMIT,
       select: {
         merchant_name: true,
         name: true,
         amount: true,
+        category: true,
         userCategoryOverride: true,
-        createdAt: true,
+        updatedAt: true,
       },
     }),
     prisma.transaction.findMany({
@@ -100,7 +122,8 @@ export async function categorizeForUser(
               name: r.name,
               amount: r.amount,
               category: r.userCategoryOverride,
-              createdAt: r.createdAt,
+              plaidCategory: r.category,
+              createdAt: r.updatedAt,
             },
           ]
         : []
@@ -125,6 +148,8 @@ export async function categorizeForUser(
 
   const userExamples: CategorizeExample[] = groundTruth.map((g) => ({
     name: g.name,
+    plaidCategory: g.plaidCategory,
+    amount: g.amount,
     category: g.category,
   }));
 
@@ -136,6 +161,7 @@ export async function categorizeForUser(
 
   let totalUpdated = 0;
   let totalFailed = 0;
+  const bySource = emptySourceCounts();
 
   for (let i = 0; i < pending.length; i += CHUNK_SIZE) {
     const chunk = pending.slice(i, i + CHUNK_SIZE);
@@ -160,16 +186,22 @@ export async function categorizeForUser(
       .filter((r) => !assignments.has(r.id))
       .map((r) => r.id);
     if (missingIds.length > 0) {
-      console.error(
-        `[categorizeForUser] Model omitted ids for user=${userId}: ${missingIds.join(",")}`
+      console.warn(
+        `[categorizeForUser] model-skipped rows defaulted to Others user=${userId} count=${missingIds.length} ids=${missingIds.join(",")}`
       );
     }
+    const missing = new Set(missingIds);
 
     // Group by (category, source) so each updateMany persists both the
     // resolved category and its provenance.
     const byCatSource = new Map<
       string,
-      { category: CanonicalCategory; source: CategorizeResult["source"]; ids: string[] }
+      {
+        category: CanonicalCategory;
+        source: CategorizeResult["source"];
+        countAs: keyof CategorizeSourceCounts;
+        ids: string[];
+      }
     >();
     for (const r of chunk) {
       // Fallback to "Others"/ai when the model omits an id so the row exits the
@@ -178,24 +210,35 @@ export async function categorizeForUser(
         category: "Others",
         source: "ai",
       };
-      const k = `${res.category}|${res.source}`;
+      const countAs = missing.has(r.id) ? "fallback" : res.source;
+      const k = `${res.category}|${res.source}|${countAs}`;
       const entry = byCatSource.get(k) ?? {
         category: res.category,
         source: res.source,
+        countAs,
         ids: [],
       };
       entry.ids.push(r.id);
       byCatSource.set(k, entry);
     }
 
-    for (const { category, source, ids } of byCatSource.values()) {
+    for (const { category, source, countAs, ids } of byCatSource.values()) {
       try {
+        // The rows were read before the model call. Only fill rows that still
+        // have no category: a user correction (or one propagated from it) saved
+        // in the meantime must win.
         const { count } = await prisma.syncedTransaction.updateMany({
-          where: { id: { in: ids } },
+          where: { id: { in: ids }, userId, userCategoryOverride: null },
           data: { userCategoryOverride: category, categorySource: source },
         });
         totalUpdated += count;
-        if (count < ids.length) totalFailed += ids.length - count;
+        bySource[countAs] += count;
+        if (count < ids.length) {
+          // Categorized or removed meanwhile: nothing left to do, not a failure.
+          console.log(
+            `[categorizeForUser] skipped rows no longer pending user=${userId} count=${ids.length - count}`
+          );
+        }
       } catch (err) {
         console.error(
           `[categorizeForUser] DB update failed user=${userId} category=${category}:`,
@@ -210,5 +253,6 @@ export async function categorizeForUser(
     updated: totalUpdated,
     failed: totalFailed,
     pendingCount: pending.length,
+    bySource,
   };
 }

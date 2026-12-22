@@ -1,8 +1,7 @@
 import { ReportData } from "@components/ReportCard/ReportCard";
-import { decompressFromEncodedURIComponent } from "lz-string";
 import { DateTime } from "next-auth/providers/kakao";
-import { Transaction, TransactionStream } from "plaid";
-import { TransactionWithNotes } from "./types";
+import { Transaction, TransactionStream } from "plaid/legacy";
+import type { ReportTransactionInput } from "@lib/validation/reportSchemas";
 
 type FormattedTransaction = {
   amount: number;
@@ -12,7 +11,7 @@ type FormattedTransaction = {
   account_id: string;
   transaction_id: string;
   userId: string;
-  notes?: string; // Optional notes field for transactions
+  notes?: string | null; // Optional notes field for transactions
 };
 
 // Returns the prior full week (Thursday → Wednesday) in America/New_York.
@@ -148,7 +147,7 @@ export const formatRecurringTransactions = (transactions: TransactionStream[], u
   return formattedTransactions;
 }
 
-export const formatTransactions = (transactions: TransactionWithNotes[], userId: string): FormattedTransaction[] => {
+export const formatTransactions = (transactions: ReportTransactionInput[], userId: string): FormattedTransaction[] => {
   const formattedTransactions = transactions.map((transaction) => {
     return {
       userId,
@@ -216,12 +215,18 @@ export const formatPlaidTransactions = (transactions: any[], recurring: boolean)
   let response = [];
   
     response = transactions.map((transaction) => {
-    const category = transaction.category ? transaction.category[0].replace("and", "&") : "Others";
-    const mappedCategory = mapPlaidCategoryToDefaultCategory(category);
+    const amount = recurring ? undefined : transaction.amount;
+    const mappedCategory = mapPlaidPathToDefaultCategory(transaction.category, amount);
     const description = transaction[descriptionToUse] || transaction.name;
     const defaultResponse = {
       ...transaction,
-      category: [mapDefaultCategoryToCustomCategory(description, mappedCategory)],
+      category: [
+        mapDefaultCategoryToCustomCategory(
+          description,
+          mappedCategory,
+          amount
+        ),
+      ],
     };
 
     if (recurring) {
@@ -246,6 +251,22 @@ export const formatPlaidTransactions = (transactions: any[], recurring: boolean)
   return response;
 }
 
+// Same income leaves as detectStrongSignal in lib/ai/categorize.ts.
+const INCOME_LEAF = /payroll|deposit|interest/i;
+
+// Maps a whole Plaid path. The root alone cannot tell a paycheck
+// (Transfer > Payroll) from any other transfer, nor interest earned from interest
+// charged, so the leaf and the direction (money in is negative) decide those.
+export const mapPlaidPathToDefaultCategory = (
+  path: string[] | null | undefined,
+  amount?: number | null
+): string => {
+  const mapped = mapPlaidCategoryToDefaultCategory(path?.[0]?.replace("and", "&") ?? "Others");
+  if (typeof amount !== "number") return mapped;
+  if (amount < 0) return INCOME_LEAF.test(path?.at(-1) ?? "") ? "Revenue" : mapped;
+  return mapped === "Revenue" ? "Fees & Adjustments" : mapped;
+};
+
 export const mapPlaidCategoryToDefaultCategory = (category: string) => {
   switch (category) {
     case "Shops":
@@ -256,12 +277,15 @@ export const mapPlaidCategoryToDefaultCategory = (category: string) => {
     case "Payment":
       return "Bills & Utilities";
     case "Travel":
+    case "Recreation":
       return "Entertainment";
+    // Transfers can be either direction (Zelle out, Venmo in, card payments),
+    // so the root alone never implies income. Payroll/deposit names are still
+    // caught by the Revenue keywords, and the AI tier refines the rest.
     case "Transfer":
+      return "Others";
     case "Interest":
       return "Revenue";
-    case "Recreation":
-      return "Health & Wellness";
     default:
     return category;
   }
@@ -292,11 +316,6 @@ export const formatToDefaultCategories = (report: ReportData) => {
 
   return categories;
 };
-
-export const decodeQueryString = (queryString: string) => {
-  const formattedString = queryString.replaceAll(" ", "+");
-  return JSON.parse(decompressFromEncodedURIComponent(formattedString));
-}
 
 export const formatCreatedDate = (date: DateTime): string => {
   return new Date(date).toLocaleDateString("en-US", {
@@ -334,20 +353,44 @@ export const convertToCSV = (data: any) => {
   return csvRows.join('\n');
 }
 
-export function mapDefaultCategoryToCustomCategory(description: string, category: string): string {
-  const categoryMap: { [key: string]: string[] } = {
-    "Car": ['chevron', 'shell', 'exxon', 'mobil', 'gas', 'tire', 'oil', 'maintenance', 'insurance', 'auto', 'vehicle'],
-    "Groceries": ['grocery', 'supermarket', 'costco', 'walmart', 'safeway', 'trader', 'joe', 'whole', 'foods', 'instacart', 'winn-dixie','ic'],
-    "Food & Drink": ['brew'],
-    "Bills & Utilities": ['fpl', 'att', 'at&t', 'xfinity', 'chantilly', 'comcast', 'chatgpt', 'mortgage', 'github', 'cooper'],
-    "Revenue": ['unit', 'interest', 'fee', 'reimbursement'],
-    "Entertainment": ["amc", "ticket", "movie"],
-  };
+// Keyword overrides on top of the Plaid-root mapping. Keys match whole words
+// only (see keywordPattern), so 'att' no longer hits 'Seattle'/'Matt' and
+// 'unit' no longer hits 'United'. Multi-word keys ('trader joe', 'at&t') work.
+const CUSTOM_CATEGORY_KEYWORDS: Record<string, string[]> = {
+  "Car": ['chevron', 'shell', 'exxon', 'mobil', 'exxonmobil', 'gas', 'tire', 'oil', 'maintenance', 'insurance', 'auto', 'autozone', 'vehicle'],
+  "Groceries": ['grocery', 'supermarket', 'costco', 'walmart', 'safeway', 'trader joe', 'trader joes', 'whole foods', 'wholefds', 'instacart', 'winn-dixie'],
+  "Food & Drink": ['brew'],
+  "Bills & Utilities": ['fpl', 'att', 'at&t', 'xfinity', 'chantilly', 'comcast', 'chatgpt', 'mortgage', 'github', 'cooper'],
+  // Only applied to inflows (amount < 0) when the amount is known.
+  "Revenue": ['unit', 'interest', 'intrst', 'reimbursement', 'payroll', 'salary'],
+  "Entertainment": ["amc", "ticket", "movie"],
+};
 
-  const lowerCaseDescription = description.toLowerCase();
+const REVENUE_CATEGORY = "Revenue";
 
-  for (const [customCategory, keywords] of Object.entries(categoryMap)) {
-    if (keywords.some((key) => lowerCaseDescription.includes(key))) {
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Whole-word match: the key may not be preceded or followed by a letter/digit.
+const keywordPattern = (key: string) =>
+  new RegExp(`(?<![a-z0-9])${escapeRegExp(key)}(?![a-z0-9])`, "i");
+
+const KEYWORD_PATTERNS: Array<[string, RegExp[]]> = Object.entries(
+  CUSTOM_CATEGORY_KEYWORDS
+).map(([customCategory, keywords]) => [customCategory, keywords.map(keywordPattern)]);
+
+// `amount` follows the stored Plaid convention (money in ⇔ amount < 0). When it
+// is known, Revenue keywords only apply to inflows so e.g. an 'interest'
+// charge is not counted as income.
+export function mapDefaultCategoryToCustomCategory(
+  description: string,
+  category: string,
+  amount?: number | null
+): string {
+  const isKnownOutflow = typeof amount === "number" && amount >= 0;
+
+  for (const [customCategory, patterns] of KEYWORD_PATTERNS) {
+    if (customCategory === REVENUE_CATEGORY && isKnownOutflow) continue;
+    if (patterns.some((pattern) => pattern.test(description))) {
       return customCategory;
     }
   }

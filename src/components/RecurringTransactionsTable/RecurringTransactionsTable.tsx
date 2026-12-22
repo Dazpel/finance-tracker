@@ -14,7 +14,7 @@ import {
   TableHeader,
   TableRow
 } from "@heroui/react";
-import { TransactionStream } from "plaid";
+import { TransactionStream } from "plaid/legacy";
 import { TableRowType, defaultColumns, rows } from "./constants";
 import { PlusIcon } from "assets/icons/PlusIcon";
 import { v4 as uuidv4 } from "uuid";

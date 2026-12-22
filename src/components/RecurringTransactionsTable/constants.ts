@@ -1,4 +1,4 @@
-import { TransactionStream } from "plaid";
+import { TransactionStream } from "plaid/legacy";
 
 export const defaultColumns = [
   {

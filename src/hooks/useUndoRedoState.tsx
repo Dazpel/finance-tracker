@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import isEqual from "lodash.isequal";
+import { isEqual } from "es-toolkit";
 import { TransactionWithNotes } from "utils/types";
 
 type UndoRedoType = {
@@ -12,7 +12,7 @@ export default function useUndoRedoState(init: UndoRedoType) {
   const [index, setIndex] = useState(0); // Index of current state within `states`
   const history = useMemo(() => states[index], [states, index]); // Current state
   const setHistory = (value: any) => {
-    // Use lodash isEqual to check for deep equality
+    // Use es-toolkit isEqual to check for deep equality
     // If state has not changed, return to avoid triggering a re-render
     if (isEqual(history, value)) {
       return;

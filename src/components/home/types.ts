@@ -8,7 +8,10 @@ export type ExceededBudget = {
   limit: number;
 };
 
-/** In / Out / Net for the current month, plus a display label ("July 2026"). */
+/**
+ * In / Out / Net for the current month, plus a display label ("July 2026").
+ * `out` is negative when refunds exceed spending.
+ */
 export type MonthSummary = {
   in: number;
   out: number;

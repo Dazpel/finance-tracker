@@ -4,6 +4,7 @@ import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
 import { categorizeForUser } from "@lib/ai/categorizeForUser";
 import { upsertCurrentMonthDraftReport } from "@lib/reports/draftReport";
 import { checkThresholdsAndNotify } from "@lib/notifications/thresholdCheck";
+import { toLoggableError } from "utils/errorLogging";
 
 export const maxDuration = 60;
 
@@ -46,7 +47,7 @@ export async function POST(request: Request) {
     } catch (err) {
       console.error(
         `[mobile/sync-current-month] plaid sync failed account=${acc.id}:`,
-        err
+        toLoggableError(err)
       );
     }
   }

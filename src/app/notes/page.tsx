@@ -14,6 +14,7 @@ import {
   Spinner,
 } from "@heroui/react";
 import { NotesModal } from "@components/NotesModal/NotesModal";
+import LoadError from "@components/LoadError/LoadError";
 import { NotesTable } from "@components/NotesTable/NotesTable";
 import {
   useNotes,
@@ -30,6 +31,8 @@ interface Note {
   updatedAt: string;
 }
 
+const NO_NOTES: Note[] = [];
+
 export default function NotesPage(): React.ReactElement {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
@@ -39,7 +42,10 @@ export default function NotesPage(): React.ReactElement {
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Tanstack Query hooks
-  const { data: notes = [], isLoading, error } = useNotes();
+  const { data, isPending, isError, isFetching, refetch } = useNotes();
+  const notes = data ?? NO_NOTES;
+  // After a failed load, keep showing cached notes but never claim there are none.
+  const showNotes = !isError || notes.length > 0;
   const createNoteMutation = useCreateNote();
   const updateNoteMutation = useUpdateNote();
   const deleteNoteMutation = useDeleteNote();
@@ -131,18 +137,31 @@ export default function NotesPage(): React.ReactElement {
             <h2 className="text-lg font-semibold text-default-700">
               Your Notes
             </h2>
-            <div className="text-sm text-default-500">
-              {notes.length} {notes.length === 1 ? "note" : "notes"}
-            </div>
+            {data && showNotes && (
+              <div className="text-sm text-default-500">
+                {notes.length} {notes.length === 1 ? "note" : "notes"}
+              </div>
+            )}
           </div>
         </CardHeader>
         <CardBody>
-          <NotesTable
-            notes={notes}
-            onEditNote={handleEditNote}
-            onDeleteNote={handleDeleteNote}
-            isLoading={isLoading}
-          />
+          {isError && (
+            <div className="mb-4">
+              <LoadError
+                message="We couldn't load your notes."
+                onRetry={() => refetch()}
+                isRetrying={isFetching}
+              />
+            </div>
+          )}
+          {showNotes && (
+            <NotesTable
+              notes={notes}
+              onEditNote={handleEditNote}
+              onDeleteNote={handleDeleteNote}
+              isLoading={isPending}
+            />
+          )}
         </CardBody>
       </Card>
 

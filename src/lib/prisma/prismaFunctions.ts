@@ -1,61 +1,34 @@
-import { ReportData } from "@components/ReportCard/ReportCard";
 import { PrismaClient, ReportStatus, ReportType } from "@generated/prisma/client";
-import { RecurringReportData } from "app/recurring-transactions/_utils/constants";
+import { REPORT_CHANGED } from "@lib/reports/constants";
 import {
-  computeReportTotals,
   monthDateRange,
-  normalizeCategory,
   resolveAmount,
   resolveCategory,
 } from "@lib/reports/draftReport";
-import { LOCAL_ACCOUNT_ID } from "utils/constants";
-import { formatReportKeys, formatTransactions } from "utils/functions";
-import { ReportDataDTO, TransactionWithNotes } from "utils/types";
+import { recomputeFrozenReportTotals } from "@lib/reports/recomputeFrozenReportTotals";
+import { getAnnualBlockReason, getMergeBlockReason } from "@lib/reports/reportGuards";
+import { saveApprovedReport } from "@lib/reports/saveApprovedReport";
+import { saveOpenReport } from "@lib/reports/saveOpenReport";
+import { sumRecurringTotals } from "@lib/reports/sumRecurringTotals";
+import { sumReportTotals } from "@lib/reports/sumReportTotals";
+import type {
+  LoadedReport,
+  RecurringReportInput,
+  RecurringTransactionInput,
+  ReportTransactionInput,
+} from "@lib/validation/reportSchemas";
+import { formatTransactions } from "utils/functions";
 
+// `error` is always a fixed, client-safe string. Raw Prisma errors (query,
+// meta, stack) are logged server-side and never returned. `status` is an
+// optional HTTP status hint for routes when the failure is a client error.
 export type PrismaResponse = {
   success: boolean;
   data?: any;
-  error?: any;
-};
-
-export type plaidAccount = {
-  id: string;
-  legacyId: number | null;
-  userId: string;
-  institutionName: string;
-  accessToken: string;
-  itemId: string;
-  createdAt: Date;
-  updatedAt: Date;
-};
-
-export const findOrCreateUser = async (
-  prisma: PrismaClient,
-  userEmail: string
-): Promise<plaidAccount[]> => {
-  // First, try to find the user by email
-  let user = await prisma.user.findUnique({
-    where: {
-      email: userEmail,
-    },
-    select: {
-      accounts: true,
-    },
-  });
-
-  // If the user doesn't exist, create a new one
-  if (!user) {
-    user = await prisma.user.create({
-      data: {
-        email: userEmail,
-      },
-      select: {
-        accounts: true,
-      },
-    });
-  }
-
-  return user.accounts;
+  error?: string;
+  status?: number;
+  // Machine-readable reason for a conflict (see @lib/reports/constants).
+  code?: string;
 };
 
 export const getReports = async (prisma: PrismaClient, userEmail: string, recurring?: boolean) => {
@@ -90,9 +63,10 @@ export const getReports = async (prisma: PrismaClient, userEmail: string, recurr
       data: reports,
     };
   } catch (error) {
+    console.error("[getReports]", error);
     response = {
       success: false,
-      error,
+      error: "Failed to load reports",
     };
   }
 
@@ -101,7 +75,7 @@ export const getReports = async (prisma: PrismaClient, userEmail: string, recurr
 
 export const getRecurringTransactions = async (
   prisma: PrismaClient,
-  userEmail: string,
+  userId: string,
   reportId: string
 ) => {
   let response: PrismaResponse = {
@@ -110,17 +84,10 @@ export const getRecurringTransactions = async (
 
   try {
     const transactions = await prisma.recurringReport.findUnique({
-      where: {
-        id: reportId,
-        AND: {
-          user: {
-            email: userEmail,
-          },
-        },
-      },
+      where: { id: reportId, userId },
       select: {
-        inflowTransactions: true,
-        outflowTransactions: true,
+        inflowTransactions: { where: { userId } },
+        outflowTransactions: { where: { userId } },
       },
     });
 
@@ -129,18 +96,21 @@ export const getRecurringTransactions = async (
       data: transactions,
     };
   } catch (error) {
+    console.error("[getRecurringTransactions]", error);
     response = {
       success: false,
-      error,
+      error: "Failed to load transactions",
     };
   }
 
   return response;
 };
 
+// Linked rows are filtered by user as well: owning the report does not prove that
+// every row pointing at it is the user's.
 export const getTransactions = async (
   prisma: PrismaClient,
-  userEmail: string,
+  userId: string,
   reportType: ReportType,
   reportId: string
 ) => {
@@ -153,39 +123,26 @@ export const getTransactions = async (
   try {
     if (reportType === ReportType.ANNUAL) {
       transactions = await prisma.report.findUnique({
-        where: {
-          id: reportId,
-          AND: {
-            user: {
-              email: userEmail,
-            },
-          },
-        },
+        where: { id: reportId, userId },
         select: {
           childReports: {
+            where: { userId },
             select: {
-              transactions: true,
+              transactions: { where: { userId } },
             },
           },
         },
       });
     } else {
       const report = await prisma.report.findUnique({
-        where: {
-          id: reportId,
-          AND: {
-            user: {
-              email: userEmail,
-            },
-          },
-        },
+        where: { id: reportId, userId },
         select: {
           id: true,
           userId: true,
           status: true,
           month: true,
           year: true,
-          transactions: true,
+          transactions: { where: { userId } },
         },
       });
 
@@ -232,26 +189,24 @@ export const getTransactions = async (
       data: transactions,
     };
   } catch (error) {
+    console.error("[getTransactions]", error);
     response = {
       success: false,
-      error,
+      error: "Failed to load transactions",
     };
   }
 
   return response;
 };
 
+// Report totals are server-owned: they are recomputed from the persisted
+// Transaction rows, so totals a client might send are never stored.
 export const createReport = async (
   prisma: PrismaClient,
-  transactions: TransactionWithNotes[],
-  report: ReportData,
+  transactions: ReportTransactionInput[],
   reportName: string,
   userEmail: string
 ): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
   try {
     const user = await prisma.user.findUnique({
       where: {
@@ -263,57 +218,56 @@ export const createReport = async (
     });
 
     if (!user) {
-      return (response = {
-        success: false,
-        error: "User not found",
-      });
+      return { success: false, error: "User not found", status: 404 };
     }
 
-    const formattedReport = formatReportKeys(report);
     const formattedTransactions = formatTransactions(transactions, user.id);
 
-    await prisma.user.update({
-      where: {
-        email: userEmail,
-      },
-      data: {
-        reports: {
-          create: {
+    await prisma.$transaction(
+      async (tx) => {
+        const created = await tx.report.create({
+          data: {
             reportName,
             approvedAt: new Date(),
-            ...formattedReport,
+            userId: user.id,
             transactions: {
               create: formattedTransactions,
             },
           },
-        },
+          select: { id: true },
+        });
+
+        await recomputeFrozenReportTotals(created.id, tx);
       },
-    });
+      { timeout: 30000 }
+    );
 
-    response = {
-      success: true,
-    };
-  } catch (error: any) {
-    console.log(error?.message);
-    response = {
-      success: false,
-      error,
-    };
+    return { success: true };
+  } catch (error) {
+    console.error("[createReport]", error);
+    return { success: false, error: "Failed to create report" };
   }
-
-  return response;
 };
 
+// Copies named fields only: an id, userId or report id in a client row must never
+// reach the insert.
+const toRecurringRow = (transaction: RecurringTransactionInput, userId: string) => ({
+  userId,
+  account_id: transaction.account_id,
+  stream_id: transaction.stream_id,
+  description: transaction.description,
+  amount: transaction.amount,
+  last_date: transaction.last_date,
+  frequency: transaction.frequency,
+});
+
+// Totals are computed here from the rows; totals a client might send are ignored.
 export const createRecurringReport = async (
   prisma: PrismaClient,
-  report: RecurringReportData,
+  report: RecurringReportInput,
   reportName: string,
   userEmail: string
 ): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
   try {
     const user = await prisma.user.findUnique({
       where: {
@@ -325,54 +279,72 @@ export const createRecurringReport = async (
     });
 
     if (!user) {
-      return (response = {
-        success: false,
-        error: "User not found",
-      });
+      return { success: false, error: "User not found", status: 404 };
     }
 
-    const {inflow, outflow, inflowTransactions, outflowTransactions, total} = report;
+    const { inflowTransactions, outflowTransactions } = report;
 
     await prisma.$transaction(async (tx) => {
       const createdReport = await tx.recurringReport.create({
         data: {
           reportName,
-          inflow,
-          outflow,
-          total: Number(total),
+          ...sumRecurringTotals(report),
           userId: user.id,
         },
       });
 
       await tx.recurringTransaction.createMany({
-        data: inflowTransactions.map(transaction => ({
-          ...transaction,
-          userId: user.id,
+        data: inflowTransactions.map((transaction) => ({
+          ...toRecurringRow(transaction, user.id),
           inflowReportId: createdReport.id,
         })),
       });
 
       await tx.recurringTransaction.createMany({
-        data: outflowTransactions.map(transaction => ({
-          ...transaction,
-          userId: user.id,
+        data: outflowTransactions.map((transaction) => ({
+          ...toRecurringRow(transaction, user.id),
           outflowReportId: createdReport.id,
         })),
       });
     });
 
-    response = {
-      success: true,
-    };
-  } catch (error: any) {
-    console.log(error?.message);
-    response = {
-      success: false,
-      error,
-    };
+    return { success: true };
+  } catch (error) {
+    console.error("[createRecurringReport]", error);
+    return { success: false, error: "Failed to create report" };
   }
+};
 
-  return response;
+export const deleteRecurringReport = async (
+  prisma: PrismaClient,
+  reportId: string,
+  userEmail: string
+): Promise<PrismaResponse> => {
+  try {
+    const report = await prisma.recurringReport.findFirst({
+      where: { id: reportId, user: { email: userEmail } },
+      select: { userId: true },
+    });
+
+    if (!report) {
+      return { success: false, error: "Report not found", status: 404 };
+    }
+
+    const { userId } = report;
+
+    // The FKs are ON DELETE SET NULL, so remove the rows explicitly or they'd be orphaned.
+    await prisma.$transaction([
+      prisma.recurringTransaction.deleteMany({
+        where: { userId, OR: [{ inflowReportId: reportId }, { outflowReportId: reportId }] },
+      }),
+      prisma.recurringReport.deleteMany({ where: { id: reportId, userId } }),
+    ]);
+
+    return { success: true };
+  } catch (error) {
+    console.error("[deleteRecurringReport]", error);
+    return { success: false, error: "Failed to delete report" };
+  }
 };
 
 export const deleteReport = async (
@@ -400,242 +372,91 @@ export const deleteReport = async (
       success: true,
     };
   } catch (error) {
+    console.error("[deleteReport]", error);
     response = {
       success: false,
-      error,
+      error: "Failed to delete report",
     };
   }
 
   return response;
 };
 
+const REPORT_CHANGED_RESPONSE: PrismaResponse = {
+  success: false,
+  error: "This report changed since it was opened. Reload the page and try again.",
+  status: 409,
+  code: REPORT_CHANGED,
+};
+
+// Thrown to roll back a save whose report changed since the page loaded it.
+class ReportChangedError extends Error {}
+
+// `loaded`: the report as the edit page got it, or null when the page did not say
+// (a tab opened before a deploy). It decides what counts as a user edit, so
+// nothing is saved without it.
 export const updateReport = async (
   prisma: PrismaClient,
-  transactions: TransactionWithNotes[],
+  transactions: ReportTransactionInput[],
   reportId: string,
-  report: ReportData,
   reportName: string,
-  userEmail: string
+  userEmail: string,
+  loaded: LoadedReport | null
 ): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
   try {
     const user = await prisma.user.findUnique({
-      where: {
-        email: userEmail,
-      },
-      select: {
-        id: true,
-      },
+      where: { email: userEmail },
+      select: { id: true },
     });
 
     if (!user) {
-      return (response = {
-        success: false,
-        error: "User not found",
-      });
+      return { success: false, error: "User not found" };
     }
 
-    const formattedReport = formatReportKeys(report);
-    const formattedTransactions = formatTransactions(transactions, user.id);
-
-    const existingReport = await prisma.report.findUnique({
+    const report = await prisma.report.findUnique({
       where: { id: reportId },
-      select: {
-        id: true,
-        userId: true,
-        status: true,
-        reportType: true,
-        month: true,
-        year: true,
-      },
+      select: { userId: true, status: true, reportType: true, month: true, year: true },
     });
 
-    if (!existingReport || existingReport.userId !== user.id) {
-      return (response = {
-        success: false,
-        error: "Report not found",
-      });
+    if (!report || report.userId !== user.id) {
+      return { success: false, error: "Report not found", status: 404 };
     }
 
-    const isPendingMonthly =
-      existingReport.reportType === ReportType.MONTHLY &&
-      (existingReport.status === ReportStatus.DRAFT ||
-        existingReport.status === ReportStatus.PENDING_APPROVAL) &&
-      existingReport.month != null &&
-      existingReport.year != null;
+    // Annual reports own no Transaction rows (they belong to the monthly
+    // children), so saving one would copy the children's rows onto it.
+    if (report.reportType === ReportType.ANNUAL) {
+      return { success: false, error: "Annual reports cannot be edited", status: 400 };
+    }
 
-    if (isPendingMonthly) {
-      // Pending monthly reports persist edits on SyncedTransaction:
-      //   - removed rows  → userSoftDeleted = true
-      //   - kept rows     → userCategoryOverride (if changed from natural) + notes
-      // Manually-added rows (LOCAL_ACCOUNT_ID) are skipped — they have no
-      // SyncedTransaction to attach to. The edit UI hides those affordances
-      // when the report is pending, so this is a defense-in-depth no-op.
-      const range = monthDateRange({
-        month: existingReport.month!,
-        year: existingReport.year!,
-      });
+    // DRAFT -> PENDING_APPROVAL is not a conflict: both keep their rows in
+    // SyncedTransaction. Approval is, because it freezes them.
+    const wasApproved = loaded?.status === ReportStatus.APPROVED;
+    const isApproved = report.status === ReportStatus.APPROVED;
+    if (!loaded || wasApproved !== isApproved) return REPORT_CHANGED_RESPONSE;
 
-      const liveSynced = await prisma.syncedTransaction.findMany({
-        where: {
-          userId: user.id,
-          userSoftDeleted: false,
-          date: range,
-        },
-      });
+    const { month, year } = report;
+    const save = { reportId, userId: user.id, reportName, transactions };
 
-      const payloadById = new Map<string, TransactionWithNotes>();
-      for (const t of transactions) {
-        if (t.account_id === LOCAL_ACCOUNT_ID) continue;
-        payloadById.set(t.transaction_id, t);
-      }
-
-      // Precompute all desired changes outside the transaction so the
-      // interactive tx window stays short — sequential per-row updates inside
-      // $transaction(async tx => …) blow past Prisma's 5s default timeout
-      // once a month has more than a handful of rows, surfacing as
-      // "Transaction not found / refers to an old closed transaction".
-      const idsToSoftDelete: string[] = [];
-      const rowUpdates: Array<{
-        id: string;
-        userCategoryOverride: string | null;
-        userAmountOverride: number | null;
-        notes: string | null;
-      }> = [];
-
-      for (const existing of liveSynced) {
-        const edited = payloadById.get(existing.transaction_id);
-        if (!edited) {
-          idsToSoftDelete.push(existing.id);
-          continue;
+    await prisma.$transaction(
+      async (tx) => {
+        let saved = false;
+        if (isApproved) {
+          saved = await saveApprovedReport(tx, { ...save, loadedUpdatedAt: loaded.updatedAt });
+        } else if (month != null && year != null) {
+          saved = await saveOpenReport(tx, { ...save, target: { month, year }, loaded });
         }
-
-        const naturalCategory = resolveCategory({
-          category: existing.category,
-          merchant_name: existing.merchant_name,
-          name: existing.name,
-          userCategoryOverride: null,
-        });
-        const desiredCategory = normalizeCategory(edited.category?.[0]);
-        const override =
-          desiredCategory !== naturalCategory ? desiredCategory : null;
-        const desiredNotes = edited.notes ?? null;
-
-        // Derive userAmountOverride by diffing the edited amount against
-        // Plaid's reported amount. Mirrors how userCategoryOverride is
-        // derived from category drift above: user edits a unified field,
-        // server records an override only when it differs from Plaid.
-        const editedAmount =
-          typeof edited.amount === "number" && Number.isFinite(edited.amount)
-            ? edited.amount
-            : null;
-        const desiredAmountOverride =
-          editedAmount === null || editedAmount === existing.amount
-            ? null
-            : editedAmount;
-
-        const unchanged =
-          existing.userSoftDeleted === false &&
-          existing.userCategoryOverride === override &&
-          (existing.userAmountOverride ?? null) === desiredAmountOverride &&
-          (existing.notes ?? null) === desiredNotes;
-        if (unchanged) continue;
-
-        rowUpdates.push({
-          id: existing.id,
-          userCategoryOverride: override,
-          userAmountOverride: desiredAmountOverride,
-          notes: desiredNotes,
-        });
-      }
-
-      if (idsToSoftDelete.length > 0 || rowUpdates.length > 0) {
-        await prisma.$transaction(
-          async (tx) => {
-            if (idsToSoftDelete.length > 0) {
-              await tx.syncedTransaction.updateMany({
-                where: { id: { in: idsToSoftDelete } },
-                data: { userSoftDeleted: true },
-              });
-            }
-            for (const u of rowUpdates) {
-              await tx.syncedTransaction.update({
-                where: { id: u.id },
-                data: {
-                  userSoftDeleted: false,
-                  userCategoryOverride: u.userCategoryOverride,
-                  userAmountOverride: u.userAmountOverride,
-                  notes: u.notes,
-                },
-              });
-            }
-          },
-          { timeout: 30000 }
-        );
-      }
-
-      const refreshed = await prisma.syncedTransaction.findMany({
-        where: {
-          userId: user.id,
-          userSoftDeleted: false,
-          date: range,
-        },
-      });
-      const totals = computeReportTotals(refreshed);
-
-      await prisma.report.update({
-        where: { id: reportId },
-        data: {
-          reportName,
-          ...totals,
-          autoMaintainedAt: new Date(),
-        },
-      });
-
-      return (response = { success: true });
-    }
-
-    // Approved monthly + annual reports: existing blow-away+recreate flow.
-    await prisma.transaction.deleteMany({
-      where: {
-        reportId,
+        if (!saved) throw new ReportChangedError();
       },
-    });
+      { timeout: 30000 }
+    );
 
-    await prisma.report.update({
-      where: {
-        id: reportId,
-        AND: {
-          user: {
-            email: userEmail,
-          },
-        },
-      },
-      data: {
-        reportName,
-        ...formattedReport,
-        transactions: {
-          create: formattedTransactions,
-        },
-      },
-    });
-
-    response = {
-      success: true,
-    };
+    return { success: true };
   } catch (error) {
-    console.log({ error });
+    if (error instanceof ReportChangedError) return REPORT_CHANGED_RESPONSE;
 
-    response = {
-      success: false,
-      error,
-    };
+    console.error("[updateReport]", error);
+    return { success: false, error: "Failed to update report" };
   }
-
-  return response;
 };
 
 export const mergeReports = async (
@@ -644,10 +465,6 @@ export const mergeReports = async (
   reportId_2: string,
   userEmail: string
 ): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
   try {
     const user = await prisma.user.findUnique({
       where: {
@@ -659,82 +476,75 @@ export const mergeReports = async (
     });
 
     if (!user) {
-      return (response = {
-        success: false,
-        error: "User not found",
-      });
+      return { success: false, error: "User not found", status: 404 };
     }
 
-    await prisma.$transaction(async (prisma) => {
-      // Update the reportId for transactions
-      await prisma.$executeRaw`
-        UPDATE "Transaction"
-        SET "reportId" = ${reportId_1}
-        WHERE "reportId" = ${reportId_2}`;
-
-      // Delete duplicate transactions, keeping the first instance for each transaction_id
-      await prisma.$executeRaw`
-        DELETE FROM "Transaction"
-        WHERE "id" IN (
-          SELECT "id"
-          FROM (
-            SELECT "id",
-                  ROW_NUMBER() OVER (PARTITION BY "transaction_id" ORDER BY "createdAt", "id") AS row_number
-            FROM "Transaction"
-            WHERE "reportId" = ${reportId_1}
-          ) duplicates
-          WHERE duplicates.row_number > 1
-        )`;
-      
-      // Recompute report totals from transactions: revenue positive, expenses negative, total = revenue + expenses (matches edit/create logic).
-      await prisma.$executeRaw`
-        WITH expense_aggregation AS (
-          SELECT COALESCE(SUM(amount), 0) * -1 AS total_expenses
-          FROM "Transaction"
-          WHERE "reportId" = ${reportId_1} AND (LOWER("category"[1]) <> 'revenue' OR "category"[1] IS NULL)
-        ), revenue_aggregation AS (
-          SELECT COALESCE(SUM(ABS(amount)), 0) AS total_revenue
-          FROM "Transaction"
-          WHERE "reportId" = ${reportId_1} AND LOWER("category"[1]) = 'revenue'
-        )
-        UPDATE "Report"
-        SET "expenses" = (SELECT total_expenses FROM expense_aggregation),
-            "revenue" = (SELECT total_revenue FROM revenue_aggregation),
-            "total" = (SELECT total_revenue FROM revenue_aggregation) + (SELECT total_expenses FROM expense_aggregation)
-        WHERE "id" = ${reportId_1}`;
-
-      // Delete the now-empty second report
-      await prisma.$executeRaw`
-        DELETE FROM "Report"
-        WHERE "id" = ${reportId_2}`;
+    // Ownership gate: both ids must belong to this user before anything moves.
+    const owned = await prisma.report.findMany({
+      where: { id: { in: [reportId_1, reportId_2] }, userId: user.id },
+      select: { id: true, status: true, reportType: true },
     });
 
-    response = {
-      success: true,
-    };
+    const blocked = getMergeBlockReason(reportId_1, reportId_2, owned);
+    if (blocked) {
+      return { success: false, error: blocked.error, status: blocked.status };
+    }
+
+    const merged = await prisma.$transaction(
+      async (tx) => {
+        // Report rows first, see lockReport.
+        const { count } = await tx.report.updateMany({
+          where: { id: { in: [reportId_1, reportId_2] }, userId: user.id, status: ReportStatus.APPROVED },
+          data: { updatedAt: new Date() },
+        });
+        if (count !== 2) return false;
+
+        // Move the second report's rows onto the first.
+        await tx.$executeRaw`
+          UPDATE "Transaction"
+          SET "reportId" = ${reportId_1}
+          WHERE "reportId" = ${reportId_2} AND "userId" = ${user.id}`;
+
+        // Delete duplicate transactions, keeping the first instance for each transaction_id
+        await tx.$executeRaw`
+          DELETE FROM "Transaction"
+          WHERE "id" IN (
+            SELECT "id"
+            FROM (
+              SELECT "id",
+                    ROW_NUMBER() OVER (PARTITION BY "transaction_id" ORDER BY "createdAt", "id") AS row_number
+              FROM "Transaction"
+              WHERE "reportId" = ${reportId_1} AND "userId" = ${user.id}
+            ) duplicates
+            WHERE duplicates.row_number > 1
+          )`;
+
+        // Same per-category math as every other frozen-report write.
+        await recomputeFrozenReportTotals(reportId_1, tx);
+
+        // Delete the now-empty second report
+        await tx.report.delete({ where: { id: reportId_2, userId: user.id } });
+        return true;
+      },
+      { timeout: 30000 }
+    );
+
+    if (!merged) return { success: false, error: "Report not found", status: 404 };
+    return { success: true };
   } catch (error) {
-    console.log({ error });
-
-    response = {
-      success: false,
-      error,
-    };
+    console.error("[mergeReports]", error);
+    return { success: false, error: "Failed to merge reports" };
   }
-
-  return response;
 };
 
+// Totals come from the caller's own monthly Report rows, never from the
+// request body.
 export const createAnnualReport = async (
   prisma: PrismaClient,
-  reports: ReportDataDTO[],
   monthlyReportIds: string[],
   annualReportName: string,
   userEmail: string
 ): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
   try {
     const user = await prisma.user.findUnique({
       where: { email: userEmail },
@@ -742,113 +552,42 @@ export const createAnnualReport = async (
     });
 
     if (!user) {
-      return {
-        success: false,
-        error: "User not found",
-      };
+      return { success: false, error: "User not found", status: 404 };
     }
 
-    // Aggregate category values
-    const aggregatedValues = reports.reduce(
-      (totals, report) => ({
-        foodAndDrink: totals.foodAndDrink + report.foodAndDrink,
-        billsAndUtilities: totals.billsAndUtilities + report.billsAndUtilities,
-        car: totals.car + report.car,
-        entertainment: totals.entertainment + report.entertainment,
-        groceries: totals.groceries + report.groceries,
-        healthAndWellness: totals.healthAndWellness + report.healthAndWellness,
-        personal: totals.personal + report.personal,
-        shopping: totals.shopping + report.shopping,
-        feesAndAdjustments: totals.feesAndAdjustments + report.feesAndAdjustments,
-        others: totals.others + report.others,
-        revenue: totals.revenue + report.revenue,
-        charity: totals.charity + report.charity,
-        expenses: totals.expenses + report.expenses,
-        total: totals.total + report.total,
-      }),
-      {
-        foodAndDrink: 0,
-        billsAndUtilities: 0,
-        car: 0,
-        entertainment: 0,
-        groceries: 0,
-        healthAndWellness: 0,
-        personal: 0,
-        shopping: 0,
-        feesAndAdjustments: 0,
-        others: 0,
-        revenue: 0,
-        charity: 0,
-        expenses: 0,
-        total: 0,
-      }
-    );
+    const ids = [...new Set(monthlyReportIds)];
+    const monthlyReports = await prisma.report.findMany({
+      where: {
+        id: { in: ids },
+        userId: user.id,
+        reportType: ReportType.MONTHLY,
+      },
+    });
 
-    // Create the annual report
+    const blocked = getAnnualBlockReason(
+      ids,
+      monthlyReports.map((r) => r.id)
+    );
+    if (blocked) {
+      return { success: false, error: blocked.error, status: blocked.status };
+    }
+
     const annualReport = await prisma.report.create({
       data: {
         reportName: annualReportName,
-        reportType: "ANNUAL",
+        reportType: ReportType.ANNUAL,
         approvedAt: new Date(),
         user: { connect: { id: user.id } },
         childReports: {
-          connect: monthlyReportIds.map((id) => ({ id })),
+          connect: ids.map((id) => ({ id })),
         },
-        ...aggregatedValues,
+        ...sumReportTotals(monthlyReports),
       },
     });
 
-    response = {
-      success: true,
-      data: annualReport,
-    };
+    return { success: true, data: annualReport };
   } catch (error) {
-    console.log({ error });
-
-    response = {
-      success: false,
-      error,
-    };
+    console.error("[createAnnualReport]", error);
+    return { success: false, error: "Failed to create annual report" };
   }
-
-  return response;
-};
-
-export const isUserAuthorized = async (
-  prisma: PrismaClient,
-  userEmail: string
-): Promise<PrismaResponse> => {
-  let response: PrismaResponse = {
-    success: false,
-  };
-
-  try {
-    const user = await prisma.user.findUnique({
-      where: {
-        email: userEmail,
-      },
-      select: {
-        authorized: true,
-      },
-    });
-
-    if (!user) {
-      return (response = {
-        success: false,
-        error: "User not found",
-      });
-    }
-
-    response = {
-      success: true,
-      data: user.authorized,
-    };
-  } catch (error) {
-    response = {
-      success: false,
-      error,
-    };
-  }
-
-  return response;
 };

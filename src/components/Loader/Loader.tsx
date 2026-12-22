@@ -3,7 +3,7 @@ import React from 'react';
 
 const FullScreenOverlay = () => {
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-80 flex justify-center items-center z-[300]">
+    <div className="fixed inset-0 bg-black/80 flex justify-center items-center z-[300]">
       <Spinner color="primary" size="lg"/>
     </div>
   );

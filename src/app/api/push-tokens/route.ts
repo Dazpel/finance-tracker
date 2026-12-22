@@ -73,7 +73,7 @@ export async function POST(request: Request) {
       );
     }
     console.error("[/api/push-tokens POST]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }
 
@@ -103,6 +103,6 @@ export async function DELETE(request: Request) {
     return Response.json({ success: true });
   } catch (error) {
     console.error("[/api/push-tokens DELETE]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }

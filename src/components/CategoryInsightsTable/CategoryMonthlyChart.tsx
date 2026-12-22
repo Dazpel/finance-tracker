@@ -8,8 +8,11 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  ReferenceLine,
   ResponsiveContainer,
 } from "recharts";
+import { formatSpending, isNetRefund } from "../../utils/formatSpending";
+import { getYAxisDomain } from "./getCategoryMonthlyData";
 import { useCategoryMonthlyData } from "./useCategoryMonthlyData";
 import { CategoryMonthlyChartProps } from "./types";
 import { Card, CardBody, CardHeader } from "@heroui/react";
@@ -18,7 +21,6 @@ import { useTheme as useNextTheme } from "next-themes";
 const CategoryMonthlyChart: React.FC<CategoryMonthlyChartProps> = ({
   transactions,
   selectedCategory,
-  dateRange,
 }) => {
   const { theme } = useNextTheme();
   const isDarkTheme = theme === "dark" ? true : false;
@@ -29,21 +31,9 @@ const CategoryMonthlyChart: React.FC<CategoryMonthlyChartProps> = ({
     useCategoryMonthlyData({
       transactions,
       selectedCategory,
-      dateRange,
     });
 
-  const maxAmount = useMemo(
-    () =>
-      monthlyData.length > 0
-        ? Math.max(...monthlyData.map((d) => d.amount))
-        : 0,
-    [monthlyData]
-  );
-
-  const yAxisDomain = useMemo(
-    () => [0, maxAmount > 0 ? maxAmount * 1.1 : 100], // Add 10% padding or default to 100
-    [maxAmount]
-  );
+  const yAxisDomain = useMemo(() => getYAxisDomain(monthlyData), [monthlyData]);
 
   const chartMargin = useMemo(
     () => ({ top: 5, right: 30, left: 20, bottom: 5 }),
@@ -61,10 +51,10 @@ const CategoryMonthlyChart: React.FC<CategoryMonthlyChartProps> = ({
   );
 
   const handleTooltipFormatter = useCallback(
-    (value: unknown, name: unknown): [string, string] => [
-      `$${Number(value ?? 0).toFixed(2)}`,
-      name === "amount" ? "Total Spent" : "Transactions",
-    ],
+    (value: unknown): [string, string] => {
+      const amount = Number(value ?? 0);
+      return [formatSpending(amount), isNetRefund(amount) ? "Net Refund" : "Total Spent"];
+    },
     []
   );
 
@@ -108,7 +98,7 @@ const CategoryMonthlyChart: React.FC<CategoryMonthlyChartProps> = ({
           Monthly Trends: {selectedCategory}
         </h3>
         <p className="text-sm opacity-70">
-          Total spent: ${totalAmount.toFixed(2)}
+          {isNetRefund(totalAmount) ? "Net refund" : "Total spent"}: {formatSpending(totalAmount)}
         </p>
       </CardHeader>
       <CardBody>
@@ -133,8 +123,9 @@ const CategoryMonthlyChart: React.FC<CategoryMonthlyChartProps> = ({
                 tickLine={false}
                 axisLine={false}
                 domain={yAxisDomain}
-                tickFormatter={(value) => `$${value.toFixed(0)}`}
+                tickFormatter={(value) => `${value < 0 ? "-" : ""}$${Math.abs(value).toFixed(0)}`}
               />
+              {yAxisDomain[0] < 0 && <ReferenceLine y={0} stroke={strokeColor} />}
               <Tooltip
                 contentStyle={tooltipContentStyle}
                 formatter={handleTooltipFormatter}

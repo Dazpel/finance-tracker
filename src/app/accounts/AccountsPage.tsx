@@ -10,30 +10,10 @@ import {
   TableRow,
   getKeyValue,
 } from "@heroui/react";
-import { AccountBase } from "plaid";
 import PlaidButton from "@components/PlaidButton/PlaidButton";
 import ItemRemoveTable from "@components/ItemRemoveTable/ItemRemoveTable";
-import ItemUpdateTable from "@components/ItemUpdateTable.tsx/ItemUpdateTable";
-
-export type AccountType = {
-  institutionName: string;
-  accounts: AccountBase[];
-};
-
-export interface ConnectionType {
-  institutionName: string;
-  plaidAccountId: string;
-};
-
-export type AccountWithErrors = {
-  error: string;
-} & ConnectionType;
-
-export type AccountsPageProps = {
-  accounts: AccountType[];
-  connections: ConnectionType[];
-  accountsWithErrors: AccountWithErrors[];
-};
+import ItemUpdateTable from "@components/ItemUpdateTable/ItemUpdateTable";
+import type { AccountsPageProps, AccountType } from "./types";
 
 const columns = [
   {

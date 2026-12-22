@@ -103,6 +103,6 @@ export async function GET(request: Request) {
     return Response.json({ success: true, response });
   } catch (error) {
     console.error("[/api/mobile/reports]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }

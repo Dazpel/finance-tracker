@@ -1,12 +1,15 @@
-import { options } from "@api/auth/[...nextauth]/options";
-import { getTransactions, PrismaResponse } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
+import { getTransactions } from "@lib/prisma/prismaFunctions";
 import prisma from "@lib/prisma/prismaClient";
 import { ReportType } from "@generated/prisma/browser";
 import { isUuid } from "@lib/validation/uuidSchemas";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 export async function GET(request: Request) {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+
   const { searchParams } = new URL(request.url)
   const id = searchParams.get('reportId')
   const reportType = searchParams.get('reportType')
@@ -18,19 +21,19 @@ export async function GET(request: Request) {
     );
   }
 
-  try {
-    const response = await getTransactions(
-      prisma,
-      session.user.email,
-      reportType as ReportType,
-      id
-    );
+  const response = await getTransactions(
+    prisma,
+    user.id,
+    reportType as ReportType,
+    id
+  );
 
-    return Response.json({ success: true, response });
-  } catch (error) {
-    return Response.json({
-      success: false,
-      error: error,
-    });
+  if (!response.success) {
+    return Response.json(
+      { success: false, error: "Failed to load transactions" },
+      { status: 500 }
+    );
   }
+
+  return Response.json({ success: true, response });
 }

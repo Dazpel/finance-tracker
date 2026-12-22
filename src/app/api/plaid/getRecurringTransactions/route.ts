@@ -1,29 +1,33 @@
-import { options } from "@api/auth/[...nextauth]/options";
+import prisma from "@lib/prisma/prismaClient";
 import { plaidClient } from "@lib/plaid";
-import { plaidAccount } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
-import { TransactionStream } from "plaid";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { TransactionStream } from "plaid/legacy";
 import { formatPlaidTransactions } from "utils/functions";
+import { toLoggableError } from "utils/errorLogging";
 import { refreshUserTransactions } from "utils/serverTransactions";
 
 export const maxDuration = 20;
 
 export async function GET() {
-  const session = await getServerSession(options);
-  const accounts: plaidAccount[] = session?.user?.accounts || [];
-  let inflows: TransactionStream[] = [];
-  let outflows: TransactionStream[] = [];
-
-  if (!session || !session.user || !session.user.email) {
-    return Response.json({ success: false, error: "Session not found" });
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const inflows: TransactionStream[] = [];
+  const outflows: TransactionStream[] = [];
+
   try {
+    const accounts = await prisma.plaidAccount.findMany({
+      where: { userId: user.id },
+      select: { accessToken: true },
+    });
+
     await refreshUserTransactions(accounts);
     await Promise.all(
       accounts.map(async (account) => {
         const response = await plaidClient.transactionsRecurringGet({
-          access_token: account.accessToken || "",
+          access_token: account.accessToken,
         });
 
         inflows.push(...response.data.inflow_streams);
@@ -36,11 +40,12 @@ export async function GET() {
 
     return Response.json({ success: true, outflows: formattedOutflows, inflows: formattedInflows });
   } catch (error) {
-    console.log(error);
-    
-    return Response.json({
-      success: false,
-      error: error,
-    });
+    // Never return or log the raw axios error: its config carries PLAID-SECRET
+    // and the access_token.
+    console.error("[plaid/getRecurringTransactions]", toLoggableError(error));
+    return Response.json(
+      { success: false, error: "Failed to fetch recurring transactions" },
+      { status: 500 }
+    );
   }
 }

@@ -1,5 +1,5 @@
 import { ReportType, ReportStatus } from "@generated/prisma/browser";
-import { TransactionBase } from "plaid";
+import { TransactionBase } from "plaid/legacy";
 
 // Extended transaction type that includes notes field
 export type TransactionWithNotes = TransactionBase & {

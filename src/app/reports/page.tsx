@@ -5,7 +5,7 @@ import ReportsPage from "./ReportsPage";
 
 export default function Page() {
   return (
-    <div className="flex flex-col gap 4">
+    <div className="flex flex-col gap-4">
       <h3 className="text-xl font-semibold mb-4">Reports</h3>
       <Suspense fallback={<PageLoader />}>
         <ReportsPage />

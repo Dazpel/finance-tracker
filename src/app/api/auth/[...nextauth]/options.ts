@@ -1,36 +1,18 @@
-import { findOrCreateUser, isUserAuthorized } from "@lib/prisma/prismaFunctions";
-import prisma from "@lib/prisma/prismaClient";
+import type { NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 
-export const options = {
+// The JWT and the session only identify the user. The `authorized` whitelist flag
+// is read from the database per request (getAuthorizedSessionUser), so never copy
+// it into either: a revoked user would keep access until the token expired.
+export const options: NextAuthOptions = {
   providers: [
     GoogleProvider({
+      // Omits the provider's default `image`, so the picture URL stays out of the session.
       profile(profile) {
-        let userRole = "Google User";
-        return {
-          ...profile,
-          id: profile.sub,
-          role: userRole,
-        };
+        return { id: profile.sub, name: profile.name, email: profile.email };
       },
       clientId: process.env.GOOGLE_CLIENT_ID || "",
       clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
     }),
   ],
-  callbacks: {
-    async jwt({ token, user }: any) {
-      if (user) token.role = user.role;
-      return token;
-    },
-    async session({ session, token }: any) {
-      if (session?.user){
-        const res = await isUserAuthorized(prisma, session.user.email);
-        const accounts = res?.data && await findOrCreateUser(prisma, session.user.email);
-        session.user.authorized = res?.data || false;
-        session.user.accounts = accounts || [];
-        session.user.role = token.role;
-      }
-      return session;
-    },
-  },
 };

@@ -1,15 +1,24 @@
 'use server'
 
-import { getServerSession } from 'next-auth'
-import { options } from '@api/auth/[...nextauth]/options'
 import { revalidateTag } from 'next/cache'
 import { plaidClient } from '@lib/plaid'
+import { accountsCacheTag } from '@lib/plaid/accountsCacheTag'
 import prisma from '@lib/prisma/prismaClient'
+import { getAuthorizedSessionUser } from '@lib/auth/getAuthorizedSessionUser'
+import { isUuid } from '@lib/validation/uuidSchemas'
+import { toLoggableError } from 'utils/errorLogging'
+
+// Server action arguments come from the network; their types are not enforced at runtime.
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 
 export async function addAccountAction(publicToken: string, institutionName: string) {
-  const session = await getServerSession(options)
-  if (!session?.user?.email) {
+  const user = await getAuthorizedSessionUser()
+  if (!user) {
     return { success: false, error: 'Not authenticated' }
+  }
+
+  if (!isNonEmptyString(publicToken) || !isNonEmptyString(institutionName)) {
+    return { success: false, error: 'Failed to add account' }
   }
 
   try {
@@ -23,13 +32,14 @@ export async function addAccountAction(publicToken: string, institutionName: str
       return { success: false, error: 'Access token or Item Id not found' }
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
+    // itemId is globally unique, so the upsert's update branch could overwrite a
+    // row owned by another user. Same check as /api/mobile/plaid/exchange-public-token.
+    const existing = await prisma.plaidAccount.findUnique({
+      where: { itemId },
+      select: { userId: true },
     })
-
-    if (!user) {
-      return { success: false, error: 'User not found' }
+    if (existing && existing.userId !== user.id) {
+      return { success: false, error: 'Account already linked' }
     }
 
     await prisma.plaidAccount.upsert({
@@ -38,31 +48,39 @@ export async function addAccountAction(publicToken: string, institutionName: str
       update: { institutionName, accessToken },
     })
 
-    revalidateTag(`user-accounts-${user.id}`, { expire: 0 })
+    revalidateTag(accountsCacheTag(user.id), { expire: 0 })
 
     return { success: true }
   } catch (error) {
-    console.error('addAccountAction failed', error)
+    console.error('addAccountAction failed', toLoggableError(error))
     return { success: false, error: 'Failed to add account' }
   }
 }
 
-export async function removeAccountAction(plaidAccountId: string) {
-  const session = await getServerSession(options)
-  if (!session?.user?.email) {
+// Plaid update mode repairs an existing Item without a token exchange, so nothing else
+// invalidates getAccountsData's cached result (which still holds the pre-update error).
+export async function refreshAccountsAction() {
+  const user = await getAuthorizedSessionUser()
+  if (!user) {
     return { success: false, error: 'Not authenticated' }
   }
 
+  revalidateTag(accountsCacheTag(user.id), { expire: 0 })
+
+  return { success: true }
+}
+
+export async function removeAccountAction(plaidAccountId: string) {
+  const user = await getAuthorizedSessionUser()
+  if (!user) {
+    return { success: false, error: 'Not authenticated' }
+  }
+
+  if (!isUuid(plaidAccountId)) {
+    return { success: false, error: 'Connection not found' }
+  }
+
   try {
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
-    })
-
-    if (!user) {
-      return { success: false, error: 'User not found' }
-    }
-
     const ownedAccount = await prisma.plaidAccount.findFirst({
       where: { id: plaidAccountId, userId: user.id },
       select: { id: true, accessToken: true },
@@ -86,11 +104,11 @@ export async function removeAccountAction(plaidAccountId: string) {
       where: { id: plaidAccountId, userId: user.id },
     })
 
-    revalidateTag(`user-accounts-${user.id}`, { expire: 0 })
+    revalidateTag(accountsCacheTag(user.id), { expire: 0 })
 
     return { success: true }
   } catch (error) {
-    console.error('removeAccountAction failed', error)
+    console.error('removeAccountAction failed', toLoggableError(error))
     return { success: false, error: 'Failed to remove account' }
   }
 }

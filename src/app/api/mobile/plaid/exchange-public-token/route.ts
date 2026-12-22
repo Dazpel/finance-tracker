@@ -1,7 +1,10 @@
+import { revalidateTag } from "next/cache";
 import { plaidClient } from "@lib/plaid";
+import { accountsCacheTag } from "@lib/plaid/accountsCacheTag";
 import { z } from "zod";
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
+import { toLoggableError } from "utils/errorLogging";
 
 const BodySchema = z.object({
   publicToken: z.string().min(1),
@@ -67,12 +70,14 @@ export async function POST(request: Request) {
       select: { id: true, institutionName: true },
     });
 
+    revalidateTag(accountsCacheTag(userId), { expire: 0 });
+
     return Response.json({
       success: true,
       response: { id: account.id, institutionName: account.institutionName },
     });
   } catch (error) {
-    console.error("[/api/mobile/plaid/exchange-public-token]", error);
+    console.error("[/api/mobile/plaid/exchange-public-token]", toLoggableError(error));
     return Response.json(
       { success: false, error: "Failed to add account" },
       { status: 500 }

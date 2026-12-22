@@ -38,6 +38,6 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     console.error("[/api/mobile/current-month-report]", error);
-    return Response.json({ success: false, error: String(error) }, { status: 500 });
+    return Response.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }

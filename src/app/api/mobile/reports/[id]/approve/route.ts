@@ -1,5 +1,6 @@
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 import { approveReport } from "@lib/reports/approveReport";
+import { readDisplayedTotals } from "@lib/reports/readDisplayedTotals";
 import { isUuid } from "@lib/validation/uuidSchemas";
 
 export async function POST(
@@ -18,11 +19,23 @@ export async function POST(
   }
   const id = rawId;
 
+  const displayed = await readDisplayedTotals(request);
+  if (!displayed.valid) {
+    return Response.json(
+      { success: false, error: "Invalid totals" },
+      { status: 400 }
+    );
+  }
+
   try {
-    const result = await approveReport({ userId: auth.user.id, reportId: id });
+    const result = await approveReport({
+      userId: auth.user.id,
+      reportId: id,
+      displayedTotals: displayed.totals,
+    });
     if (!result.ok) {
       return Response.json(
-        { success: false, error: result.message },
+        { success: false, error: result.message, code: result.code },
         { status: result.httpStatus }
       );
     }
@@ -37,7 +50,7 @@ export async function POST(
   } catch (error) {
     console.error("[/api/mobile/reports/[id]/approve]", error);
     return Response.json(
-      { success: false, error: String(error) },
+      { success: false, error: "Internal server error" },
       { status: 500 }
     );
   }

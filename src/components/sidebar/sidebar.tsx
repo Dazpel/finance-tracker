@@ -18,6 +18,7 @@ import TransactionIcon from "@components/icons/sidebar/currency-dollar";
 import { InsightsIcon } from "@components/icons/sidebar/insights-icon";
 import { NotesIcon } from "@components/icons/sidebar/notes-icon";
 import { ThresholdsIcon } from "@components/icons/sidebar/thresholds-icon";
+import { RecurringPaymentsIcon } from "@components/icons/sidebar/recurring-payments-icon";
 import { ConnectionHealthIcon } from "@components/icons/sidebar/connection-health-icon";
 
 export const SidebarWrapper = () => {
@@ -63,6 +64,12 @@ export const SidebarWrapper = () => {
                 icon={<TransactionIcon />}
                 href={appRoutes.TRANSACTIONS_PAGE}
                 colorStroke
+              />
+              <SidebarItem
+                isActive={pathname.includes(appRoutes.RECURRING_TRANSACTIONS_PAGE)}
+                title="Recurring Transactions"
+                icon={<RecurringPaymentsIcon />}
+                href={appRoutes.RECURRING_TRANSACTIONS_PAGE}
               />
               <SidebarItem
                 isActive={pathname.includes(appRoutes.REPORTS_PAGE)}

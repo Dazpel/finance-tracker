@@ -1,111 +1,81 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import ReportsTable from "@components/ReportsTable/ReportsTable";
 import FullScreenOverlay from "@components/Loader/Loader";
+import LoadError from "@components/LoadError/LoadError";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import PageLoader from "@components/PageLoader/PageLoader";
 import { useNavigateWithPending } from "@hooks/useNavigateWithPending";
+import { fetchJson } from "utils/fetchJson";
 import { ReportDataDTO } from "utils/types";
 import { ReportType, ReportStatus } from "@generated/prisma/browser";
 
 export default function ReportsPage() {
   const { navigate, isPending: isNavigating } = useNavigateWithPending();
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [selectionResetKey, setSelectionResetKey] = useState(0);
-  const { isPending, data } = useQuery({
+  const { isPending, isError, isFetching, data, refetch } = useQuery({
     queryKey: ["reportsData"],
     queryFn: async () => {
-      const response = await fetch("/api/reports/getReports");
-      const data = await response.json();
-      return data?.reportData || [];
+      const { reportData } = await fetchJson<{ reportData: ReportDataDTO[] }>(
+        "/api/reports/getReports"
+      );
+      return reportData;
     },
   });
 
+  const handleMutationSuccess = () => {
+    setErrorMessage("");
+    queryClient.invalidateQueries({ queryKey: ["reportsData"] });
+    setSelectionResetKey((k) => k + 1);
+    // Drops the server-rendered report pages kept for Back, which may show a
+    // merged or deleted report.
+    router.refresh();
+  };
+
   const deleteMutation = useMutation({
-    mutationFn: async (reportId: string) => {
-      const response = await fetch("/api/prisma/reports/delete", {
+    mutationFn: (reportId: string) =>
+      fetchJson("/api/prisma/reports/delete", {
         method: "POST",
         body: JSON.stringify({ reportId }),
-      });
-      const data = await response.json();
-      if (!data.success) throw new Error("Failed to delete report");
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["reportsData"] });
-      setSelectionResetKey((k) => k + 1);
-    },
-    onError: () => {
-      setError(true);
-      setErrorMessage("Error deleting report");
-    },
+      }),
+    onSuccess: handleMutationSuccess,
+    onError: () => setErrorMessage("Could not delete the report. Please try again."),
   });
 
   const mergeMutation = useMutation({
-    mutationFn: async ({
-      reportId_1,
-      reportId_2,
-    }: {
-      reportId_1: string;
-      reportId_2: string;
-    }) => {
-      const response = await fetch("/api/prisma/reports/merge", {
+    mutationFn: (body: { reportId_1: string; reportId_2: string }) =>
+      fetchJson("/api/prisma/reports/merge", {
         method: "POST",
-        body: JSON.stringify({ reportId_1, reportId_2 }),
-      });
-      const data = await response.json();
-      if (!data.success) throw new Error("Failed to merge reports");
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["reportsData"] });
-      setSelectionResetKey((k) => k + 1);
-    },
-    onError: () => {
-      setError(true);
-      setErrorMessage("Error merging reports");
-    },
+        body: JSON.stringify(body),
+      }),
+    onSuccess: handleMutationSuccess,
+    onError: () => setErrorMessage("Could not merge the reports. Please try again."),
   });
 
   const createAnnualMutation = useMutation({
-    mutationFn: async ({
-      reportIds,
-      reportName,
-      reports,
-    }: {
-      reportIds: string[];
-      reportName: string;
-      reports: ReportDataDTO[];
-    }) => {
-      const response = await fetch("/api/prisma/reports/create-anual", {
+    // Totals are summed server-side from the selected monthly reports.
+    mutationFn: (body: { reportIds: string[]; reportName: string }) =>
+      fetchJson("/api/prisma/reports/create-anual", {
         method: "POST",
-        body: JSON.stringify({ reportIds, reportName, reports }),
-      });
-      const data = await response.json();
-      if (!data.success) throw new Error("Failed to create annual report");
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["reportsData"] });
-      setSelectionResetKey((k) => k + 1);
-    },
-    onError: () => {
-      setError(true);
-      setErrorMessage("Error creating annual report");
-    },
+        body: JSON.stringify(body),
+      }),
+    onSuccess: handleMutationSuccess,
+    onError: () => setErrorMessage("Could not create the annual report. Please try again."),
   });
 
-  const handleOnEdit = (encodedURI: string): void =>
-    navigate(`/reports/edit?data=${encodedURI}`);
+  const handleOnEdit = (reportId: string): void =>
+    navigate(`/reports/edit?reportId=${reportId}`);
 
-  const handleOnView = (encodedURI: string): void =>
-    navigate(`/reports/details?data=${encodedURI}`);
+  const handleOnView = (reportId: string): void =>
+    navigate(`/reports/details?reportId=${reportId}`);
 
-  const handleOnCompare = (encodedURI: string): void =>
-    navigate(`/reports/compare?data=${encodedURI}`);
+  const handleOnCompare = (reportId1: string, reportId2: string): void =>
+    navigate(`/reports/compare?reportId1=${reportId1}&reportId2=${reportId2}`);
 
   const handleOnInsights = (reportId: string, reportType: string): void =>
     navigate(`/insights?reportId=${reportId}&reportType=${reportType}`);
@@ -156,11 +126,7 @@ export default function ReportsPage() {
     reports: ReportDataDTO[]
   ): Promise<void> => {
     try {
-      await createAnnualMutation.mutateAsync({
-        reportIds,
-        reportName,
-        reports,
-      });
+      await createAnnualMutation.mutateAsync({ reportIds, reportName });
     } catch {
       // Error handled in onError
     }
@@ -169,7 +135,15 @@ export default function ReportsPage() {
   return (
     <>
       {isPending && <PageLoader />}
-      {!isPending && (
+      {isError && (
+        <LoadError
+          message="Could not load your reports."
+          onRetry={refetch}
+          isRetrying={isFetching}
+        />
+      )}
+      {errorMessage && <p role="alert" className="text-danger">{errorMessage}</p>}
+      {data && (
         <div className="flex flex-col gap-4">
           {filterPendingReports(data).length > 0 && (
             <>
@@ -196,7 +170,7 @@ export default function ReportsPage() {
             </>
           )}
           <ReportsTable
-            reportData={filterMonthlyReports(data).reverse() || []}
+            reportData={filterMonthlyReports(data).reverse()}
             handleOnEdit={handleOnEdit}
             handleOnView={handleOnView}
             handleOnCompare={handleOnCompare}
@@ -213,7 +187,7 @@ export default function ReportsPage() {
           <h3 className="text-xl font-semibold mt-4">Annual Reports</h3>
           <ReportsTable
             reportType="anual"
-            reportData={filterAnualReports(data).reverse() || []}
+            reportData={filterAnualReports(data).reverse()}
             handleOnEdit={handleOnEdit}
             handleOnView={handleOnView}
             handleOnCompare={handleOnCompare}

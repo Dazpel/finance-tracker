@@ -52,7 +52,7 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error("[/api/mobile/transactions/synced]", error);
     return Response.json(
-      { success: false, error: String(error) },
+      { success: false, error: "Internal server error" },
       { status: 500 }
     );
   }

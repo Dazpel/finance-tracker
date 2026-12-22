@@ -1,4 +1,4 @@
-import React, { Key, useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
   Dropdown,
@@ -20,16 +20,15 @@ import {
   TableRow,
 } from "@heroui/react";
 import { ReportDataDTO } from "utils/types";
-import { compressToEncodedURIComponent } from "lz-string";
 import { VerticalDotsIcon } from "assets/icons/VerticalDotsIcon";
 import { formatCreatedDate } from "utils/functions";
 import AnnualReportCreationModal from "./AnnualReportCreationModal";
+import { MAX_SELECTED_REPORTS, findReportsByIds, getNextSelectedIds } from "./selection";
 
 type RowActions = "edit" | "delete" | "view" | "insights";
 
 type TableRow = {
   id: string;
-  key: number;
   name: string;
   date: string;
   revenue: number;
@@ -42,9 +41,9 @@ type ReportsTableProps = {
   reportType?: "monthly" | "anual";
   showFooter?: boolean;
   showReportButton?: boolean;
-  handleOnCompare: (encodedURI: string) => void;
-  handleOnView?: (encodedURI: string) => void;
-  handleOnEdit?: (encodedURI: string) => void;
+  handleOnCompare: (reportId1: string, reportId2: string) => void;
+  handleOnView?: (reportId: string) => void;
+  handleOnEdit?: (reportId: string) => void;
   handleOnDelete: (index: string) => Promise<void>;
   handleMerge: (reportId_1: string, reportId_2: string) => Promise<void>;
   handleAnnualReport: (reportIds: string[], reportName: string, reports: ReportDataDTO[]) => Promise<void>;
@@ -85,10 +84,9 @@ const columns = [
 ];
 
 const rows = (data: ReportDataDTO[]): TableRow[] => {
-  return data.map((report, index) => {
+  return data.map((report) => {
     return {
       id: report.id,
-      key: index,
       name: report.reportName,
       date: formatCreatedDate(report.createdAt),
       revenue: report.revenue,
@@ -117,8 +115,11 @@ export default function ReportsTable({
 }: ReportsTableProps) {
   const isAnnual = reportType === "anual";
   const [canCompareReports, setCanCompareReports] = useState(false);
-  const [maxRowExceeded, setMaxRowExceeded] = useState(false);
-  const [reportsToCompare, setReportsToCompare] = useState<Key[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Fixed when the dialog opens, so exactly the reports it names are merged.
+  const [mergePair, setMergePair] = useState<ReportDataDTO[]>([]);
+  const [mergeTarget, mergeSource] = mergePair;
+  const [page, setPage] = useState(1);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
   const [isAnnualReportModalOpen, setIsAnnualReportModalOpen] = useState(false);
@@ -128,13 +129,11 @@ export default function ReportsTable({
 
   useEffect(() => {
     setCanCompareReports(false);
-    setReportsToCompare([]);
-    setMaxRowExceeded(false);
+    setSelectedIds([]);
     setPage(1);
   }, [selectionResetKey]);
 
   //pagination
-  const [page, setPage] = React.useState(1);
   const rowsPerPage = 4;
 
   const pages = Math.ceil(reportData.length / rowsPerPage);
@@ -146,38 +145,26 @@ export default function ReportsTable({
     return reportData.slice(start, end);
   }, [page, reportData]);
 
-  const handleRowSelection = (key: Selection | string) => {
-    setMaxRowExceeded(false);
+  // Always looked up by id in the full list, so picks survive page changes.
+  const selectedReports = useMemo(
+    () => findReportsByIds(selectedIds, reportData),
+    [selectedIds, reportData]
+  );
 
-    if (key === "all") {
-      const selectedKeys = rows(reportData).map((row) => row.key);
-      setMaxRowExceeded(selectedKeys.length > 2);
-      setReportsToCompare(selectedKeys);
-    } else if (key instanceof Set) {
-      const keysArray = Array.from(key);
-      setMaxRowExceeded(key.size > 2);
-      if (key.size > 0) {
-        setReportsToCompare(keysArray);
-      }
-    }
+  const handleRowSelection = (selection: Selection) => {
+    const pageIds = currentPageItems.map((report) => report.id);
+    setSelectedIds((previous) => getNextSelectedIds(selection, previous, pageIds));
   };
 
   const handleCompare = useCallback(() => {
-    const reports = {
-      report1: reportData[reportsToCompare[0] as number],
-      report2: reportData[reportsToCompare[1] as number],
-    };
-    const encodedURI = compressToEncodedURIComponent(JSON.stringify(reports));
-
-    handleOnCompare(encodedURI);
-  }, [reportData, reportsToCompare, handleOnCompare]);
+    if (selectedReports.length === MAX_SELECTED_REPORTS) {
+      handleOnCompare(selectedReports[0].id, selectedReports[1].id);
+    }
+  }, [selectedReports, handleOnCompare]);
 
   const handleMergeConfirm = async (): Promise<void> => {
-    if (reportsToCompare.length === 2) {
-      await handleMerge(
-        reportData[reportsToCompare[0] as number].id,
-        reportData[reportsToCompare[1] as number].id
-      );
+    if (mergeTarget && mergeSource) {
+      await handleMerge(mergeTarget.id, mergeSource.id);
       setIsMergeModalOpen(false);
     }
   };
@@ -191,13 +178,13 @@ export default function ReportsTable({
     const report = reportData.find((report) => report.id === id);
     switch (action) {
       case "edit":
-        handleOnEdit && handleOnEdit(compressToEncodedURIComponent(JSON.stringify(report)));
+        handleOnEdit?.(id);
         break;
       case "delete":
         displayDeleteModal(id);
         break;
       case "view":
-        handleOnView && handleOnView(compressToEncodedURIComponent(JSON.stringify(report)));
+        handleOnView?.(id);
         break;
       case "insights":
         if (report && handleOnInsights) {
@@ -217,14 +204,17 @@ export default function ReportsTable({
   };
 
   const topContent = useMemo(() => {
-    const canCompare = reportsToCompare.length === 2 && canCompareReports;
+    const canCompare = selectedReports.length === MAX_SELECTED_REPORTS && canCompareReports;
     return (
       <div className="flex flex-col gap-4 w-full">
         <div className="flex gap-4">
           <Button
             variant="flat"
             className="w-fit"
-            onPress={() => setCanCompareReports(!canCompareReports)}
+            onPress={() => {
+              setCanCompareReports(!canCompareReports);
+              setSelectedIds([]);
+            }}
             isDisabled={isDeletePending || isMergePending || isCreateAnnualPending}
           >
             {!canCompareReports ? "Merge or Compare" : "Disable"}
@@ -244,7 +234,10 @@ export default function ReportsTable({
               color="primary"
               variant="flat"
               className="w-fit"
-              onPress={() => setIsMergeModalOpen(true)}
+              onPress={() => {
+                setMergePair(selectedReports);
+                setIsMergeModalOpen(true);
+              }}
               isLoading={isMergePending}
               isDisabled={isMergePending}
             >
@@ -265,14 +258,19 @@ export default function ReportsTable({
             </Button>
           )}
         </div>
-        {maxRowExceeded && canCompareReports && (
+        {canCompareReports && selectedReports.length > 0 && (
+          <p className="pl-4 text-sm text-default-500">
+            Selected: {selectedReports.map((report) => report.reportName).join(", ")}
+          </p>
+        )}
+        {canCompareReports && selectedReports.length > MAX_SELECTED_REPORTS && (
           <p className="pl-4 text-danger">
-            You can only compare up to 2 reports at a time.
+            You can only merge or compare {MAX_SELECTED_REPORTS} reports at a time.
           </p>
         )}
       </div>
     );
-  }, [canCompareReports, maxRowExceeded, reportsToCompare, showCreateAnnualReportHeader, handleCompare, isDeletePending, isMergePending, isCreateAnnualPending]);
+  }, [canCompareReports, selectedReports, showCreateAnnualReportHeader, handleCompare, isDeletePending, isMergePending, isCreateAnnualPending]);
 
   const bottomContent = useMemo(() => {
     return (
@@ -333,6 +331,7 @@ export default function ReportsTable({
         topContent={!disableHeader && topContent}
         bottomContent={reportData.length > rowsPerPage && bottomContent}
         topContentPlacement="inside"
+        selectedKeys={selectedReports.map((report) => report.id)}
         onSelectionChange={handleRowSelection}
         selectionMode={canCompareReports ? "multiple" : "none"}
         classNames={{
@@ -349,7 +348,7 @@ export default function ReportsTable({
           emptyContent="No reports found."
         >
           {(item) => (
-            <TableRow key={item.key}>
+            <TableRow key={item.id}>
               {(columnKey) => (
                 <TableCell>{renderCell(item, columnKey)}</TableCell>
               )}
@@ -407,9 +406,21 @@ export default function ReportsTable({
               </ModalHeader>
               <ModalBody>
                 <p>
-                  Are you sure you want to merge these report? This action
-                  cannot be undone.
+                  <strong>{mergeSource?.reportName}</strong> will be merged into{" "}
+                  <strong>{mergeTarget?.reportName}</strong>, the report you
+                  selected first.
                 </p>
+                <ul className="list-disc pl-5">
+                  <li>
+                    <strong>{mergeTarget?.reportName}</strong> is kept. It gets
+                    all transactions from both reports, without duplicates, and
+                    its totals are recalculated.
+                  </li>
+                  <li>
+                    <strong>{mergeSource?.reportName}</strong> is deleted.
+                  </li>
+                </ul>
+                <p>This action cannot be undone.</p>
               </ModalBody>
               <ModalFooter>
                 <Button color="primary" onPress={onClose}>

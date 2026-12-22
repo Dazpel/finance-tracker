@@ -1,10 +1,15 @@
 import prisma from "@lib/prisma/prismaClient";
 import { Prisma, ReportStatus, ReportType, type SyncedTransaction } from "@generated/prisma/client";
 import {
-  mapPlaidCategoryToDefaultCategory,
+  mapPlaidPathToDefaultCategory,
   mapDefaultCategoryToCustomCategory,
 } from "utils/functions";
 import { flipExpiredDraftsForUser } from "./flipExpiredDrafts";
+import { normalizeCategory } from "./normalizeCategory";
+import { recomputePendingReportsForUser } from "./recomputePendingReports";
+import { isTransfer } from "./transfers/isTransfer";
+
+export { normalizeCategory };
 
 export type DraftMonth = { month: number; year: number };
 
@@ -81,31 +86,6 @@ export const emptyTotals = (): Totals => ({
   total: 0,
 });
 
-// Canonical form = Title Case keys exactly as `mapDefaultCategoryToCustomCategory`
-// returns and as `categoryToReportKey` expects. UI lowercase values, raw Plaid
-// strings, and any historical overrides all flow through `normalizeCategory`
-// so totals/comparisons agree on a single representation.
-const CATEGORY_CANONICAL: Record<string, string> = {
-  "food & drink": "Food & Drink",
-  "bills & utilities": "Bills & Utilities",
-  "car": "Car",
-  "entertainment": "Entertainment",
-  "groceries": "Groceries",
-  "health & wellness": "Health & Wellness",
-  "personal": "Personal",
-  "charity": "Charity",
-  "shopping": "Shopping",
-  "fees & adjustments": "Fees & Adjustments",
-  "others": "Others",
-  "revenue": "Revenue",
-};
-
-export function normalizeCategory(raw: string | null | undefined): string {
-  if (!raw) return "Others";
-  const key = raw.replace(/\s+and\s+/gi, " & ").trim().toLowerCase();
-  return CATEGORY_CANONICAL[key] ?? "Others";
-}
-
 export const categoryToReportKey = (category: string): keyof Totals => {
   switch (normalizeCategory(category)) {
     case "Food & Drink":       return "foodAndDrink";
@@ -127,13 +107,14 @@ export const resolveCategory = (
   t: Pick<
     SyncedTransaction,
     "category" | "merchant_name" | "name" | "userCategoryOverride"
-  >
+  > & { amount?: number | null }
 ): string => {
   if (t.userCategoryOverride) return normalizeCategory(t.userCategoryOverride);
-  const rawCategory = t.category?.[0]?.replace("and", "&") ?? "Others";
-  const mapped = mapPlaidCategoryToDefaultCategory(rawCategory);
+  const mapped = mapPlaidPathToDefaultCategory(t.category, t.amount);
   const description = t.name?.trim() ? t.name : (t.merchant_name ?? "");
-  return normalizeCategory(mapDefaultCategoryToCustomCategory(description, mapped));
+  return normalizeCategory(
+    mapDefaultCategoryToCustomCategory(description, mapped, t.amount)
+  );
 };
 
 // Returns the user-corrected amount when set (e.g., after a partial Venmo
@@ -172,7 +153,9 @@ export function finalizeReportTotals(totals: Totals): Totals {
   return totals;
 }
 
-// Pure. Sums per-category totals. Skips userSoftDeleted rows. Respects userCategoryOverride.
+// Pure. Sums per-category totals. Skips userSoftDeleted rows and transfers
+// between the user's own accounts / credit-card payments (see isTransfer).
+// Respects userCategoryOverride.
 // Sign convention (matches TransactionsPage + mergeReports + createAnnualReport):
 // revenue positive, per-category fields positive, expenses negative, total = revenue + expenses.
 export function computeReportTotals(transactions: SyncedTransaction[]): Totals {
@@ -180,6 +163,7 @@ export function computeReportTotals(transactions: SyncedTransaction[]): Totals {
 
   for (const t of transactions) {
     if (t.userSoftDeleted) continue;
+    if (isTransfer(t)) continue;
     const cat = resolveCategory(t);
     const key = categoryToReportKey(cat);
     const amount = resolveAmount(t);
@@ -211,8 +195,18 @@ const defaultReportName = (target: DraftMonth) => {
   return `${monthName} ${target.year}`;
 };
 
-// Idempotent. Called after every Plaid sync.
-// For each eligible month:
+// The status guard matters: the report may have been flipped or approved since it
+// was read, and must then be left alone.
+const updateDraftTotals = (id: string, userId: string, totals: Totals, now: Date) =>
+  prisma.report.updateMany({
+    where: { id, userId, status: ReportStatus.DRAFT },
+    data: { ...totals, autoMaintainedAt: now },
+  });
+
+// Idempotent. Called after every Plaid sync that changed something, after AI
+// categorization, and after mobile edits.
+// First flips expired drafts and refreshes the totals of every PENDING_APPROVAL
+// month. Then, for each eligible month:
 //  - APPROVED or PENDING_APPROVAL existing row → skip.
 //  - Grace expired with a DRAFT → flip to PENDING_APPROVAL, no recompute.
 //  - Otherwise → full recompute from SyncedTransaction and upsert the DRAFT row.
@@ -221,6 +215,7 @@ export async function upsertCurrentMonthDraftReport(
   now: Date = new Date()
 ): Promise<void> {
   await flipExpiredDraftsForUser(userId, now);
+  await recomputePendingReportsForUser(userId);
 
   const months = getEligibleDraftMonths(now);
 
@@ -259,14 +254,7 @@ export async function upsertCurrentMonthDraftReport(
     const totals = computeReportTotals(transactions);
 
     if (existing) {
-      await prisma.report.update({
-        where: { id: existing.id },
-        data: {
-          ...totals,
-          status: ReportStatus.DRAFT,
-          autoMaintainedAt: now,
-        },
-      });
+      await updateDraftTotals(existing.id, userId, totals, now);
     } else {
       try {
         await prisma.report.create({
@@ -300,14 +288,7 @@ export async function upsertCurrentMonthDraftReport(
             },
           });
           if (raced) {
-            await prisma.report.update({
-              where: { id: raced.id },
-              data: {
-                ...totals,
-                status: ReportStatus.DRAFT,
-                autoMaintainedAt: now,
-              },
-            });
+            await updateDraftTotals(raced.id, userId, totals, now);
             continue;
           }
         }

@@ -1,33 +1,26 @@
 import prisma from "@lib/prisma/prismaClient";
 import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { isUuid } from "@lib/validation/uuidSchemas";
+import { toLoggableError } from "utils/errorLogging";
 
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(options);
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
-    }
-
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
-    });
+    const user = await getAuthorizedSessionUser();
 
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const { plaidAccountId } = await request.json();
+    const body = await request.json().catch(() => null);
+    const plaidAccountId: unknown = body?.plaidAccountId;
 
-    if (!plaidAccountId) {
+    if (!isUuid(plaidAccountId)) {
       return NextResponse.json(
-        { success: false, error: "plaidAccountId is required" },
+        { success: false, error: "Invalid plaidAccountId" },
         { status: 400 }
       );
     }
@@ -57,7 +50,7 @@ export async function POST(request: Request) {
       },
     });
   } catch (error: unknown) {
-    console.error("Plaid sync now error:", error);
+    console.error("Plaid sync now error:", toLoggableError(error));
     const code = (error as { response?: { data?: { error_code?: string } } })
       ?.response?.data?.error_code;
 

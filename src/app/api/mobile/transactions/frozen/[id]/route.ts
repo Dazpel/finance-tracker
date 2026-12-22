@@ -1,8 +1,9 @@
 import prisma from "@lib/prisma/prismaClient";
-import { Prisma } from "@generated/prisma/browser";
+import { Prisma, ReportStatus } from "@generated/prisma/browser";
 import { z } from "zod";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 import { isCanonicalCategory } from "@lib/categories";
+import { lockReport } from "@lib/reports/lockReport";
 import { recomputeFrozenReportTotals } from "@lib/reports/recomputeFrozenReportTotals";
 import { isUuid } from "@lib/validation/uuidSchemas";
 
@@ -75,7 +76,14 @@ export async function PATCH(
   // their Transaction rows. If recompute fails, the row update is rolled back.
   try {
     await prisma.$transaction(async (tx) => {
-      await tx.transaction.update({ where: { id }, data });
+      // Lock order, see lockReport. If the web editor replaced the rows meanwhile,
+      // the update below finds nothing and fails.
+      await lockReport(tx, {
+        id: row.reportId,
+        userId: auth.user.id,
+        statuses: [ReportStatus.APPROVED],
+      });
+      await tx.transaction.update({ where: { id, userId: auth.user.id }, data });
       await recomputeFrozenReportTotals(row.reportId, tx);
     });
   } catch (err) {

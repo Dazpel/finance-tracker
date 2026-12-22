@@ -4,28 +4,28 @@ import React, { useMemo, useState } from "react";
 import DateRangePicker, {
   DateRange,
 } from "@components/DateRangePicker/DateRangePicker";
-import axios from "axios";
 import { sortTransactionsByDateDesc } from "utils/functions";
-import {
-  defaultCategories,
-  defaultCategorieToValueObject,
-} from "utils/constants";
+import { defaultCategories } from "utils/constants";
+import { buildReportCardData } from "utils/reportCardData";
 import ReportCard from "@components/ReportCard/ReportCard";
 import { CategoryValues, TransactionWithNotes } from "utils/types";
 import PlaidButton from "@components/PlaidButton/PlaidButton";
 import useUndoRedoState from "hooks/useUndoRedoState";
 import TransactionsTable from "@components/TransactionsTable/TransactionsTable";
 import { Input, Tab, Tabs } from "@heroui/react";
+import LoadError from "@components/LoadError/LoadError";
 import FullScreenOverlay from "@components/Loader/Loader";
 import EditTransactionModal from "@components/EditTransactionModal/EditTransactionModal";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PageLoader from "@components/PageLoader/PageLoader";
 import usePreventNavigation from "@components/hooks/usePreventNavigation";
 import { useDeviceSize } from "@components/hooks/useDeviceSize";
 import { useNavigateWithPending } from "@hooks/useNavigateWithPending";
+import { createReport, fetchHasConnectedAccounts, fetchPlaidTransactions } from "./_utils/api";
 
 export default function TransactionsPage() {
   const { navigate, isPending: isNavigating } = useNavigateWithPending();
+  const queryClient = useQueryClient();
   const isMobile = useDeviceSize();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editableTransaction, setEditableTransaction] = useState({} as TransactionWithNotes);
@@ -36,14 +36,21 @@ export default function TransactionsPage() {
   const [reportName, setReportName] = useState("");
   const [isReportNameValid, setIsReportNameValid] = useState(true);
   
-  const { isPending, data: isValid } = useQuery({
+  const [failedDateRange, setFailedDateRange] = useState<DateRange | null>(null);
+
+  const {
+    isPending,
+    data: hasConnectedAccounts,
+    isError: isAccountCheckError,
+    isFetching: isCheckingAccounts,
+    refetch: recheckAccounts,
+  } = useQuery({
     queryKey: ['accessTokenValid'],
-    queryFn: async () => {
-      const response = await fetch('/api/accessToken/checkValid')
-      const data = await response.json()
-      return data?.isAccessTokenValid || false;
-    }
+    queryFn: fetchHasConnectedAccounts,
   });
+  // A cached "no accounts" is not trusted once a later check failed (e.g. right after
+  // connecting one); a cached "has accounts" stays usable.
+  const isAccountCheckFailed = isAccountCheckError && !hasConnectedAccounts;
   
   const { history, setHistory, index, lastIndex, goBack, goForward } =
     useUndoRedoState({ transactions: [], selectedKeys: new Set([]) });
@@ -108,54 +115,28 @@ export default function TransactionsPage() {
     return result;
   }, [selectedKeys]);
 
-  const getTransactionData = async ({ startDate, endDate }: DateRange) => {
+  const getTransactionData = async (dateRange: DateRange) => {
     setIsError(false);
     setErrorMessage("");
+    setFailedDateRange(null);
 
     try {
       setIsLoading(true);
-      const res = await axios.get("/api/plaid/getTransactions", {
-        params: {
-          startDate,
-          endDate,
-        },
-      });
       const sortedTransactions = sortTransactionsByDateDesc(
-        res.data.transactions as TransactionWithNotes[]
+        await fetchPlaidTransactions(dateRange)
       );
       generateSelectedCategoryKeys(sortedTransactions);
       setIsLoading(false);
     } catch(e) {
       console.error({e});
-      setErrorMessage("Error fetching transactions, check your bank connections and try again.");
-      setIsError(true);
+      setFailedDateRange(dateRange);
       setIsLoading(false);
     }
   };
-  const generatedReportData = useMemo(() => {
-    let categoryValues = { ...defaultCategorieToValueObject };
-    let totalExpenses = 0;
-
-    Object.entries(selectedKeys).forEach(([transactionId, iterator]) => {
-      const val = iterator.values();
-      const category: keyof CategoryValues = val.next().value;
-      if (defaultCategories.includes(category)) {
-        const transactionIndex = transactions.findIndex(
-          (transaction) => transaction.transaction_id === transactionId
-        );
-        categoryValues[category] += transactions[transactionIndex]?.amount || 0;
-        if (category !== "revenue") {
-          totalExpenses += transactions[transactionIndex]?.amount || 0;
-        }
-      }
-    });
-    const profit = Math.abs(categoryValues.revenue) - Math.abs(totalExpenses);
-    return {
-      ...categoryValues,
-      expenses: -Number(totalExpenses.toFixed(2)),
-      total: profit,
-    };
-  }, [selectedKeys, transactions]);
+  const generatedReportData = useMemo(
+    () => buildReportCardData(selectedKeys, transactions),
+    [selectedKeys, transactions]
+  );
 
   const handleSubmitReport = async () => {
     setIsError(false);
@@ -175,21 +156,14 @@ export default function TransactionsPage() {
 
     try {
       setIsLoading(true);
-      const body = {
-        transactions,
-        reportData: {
-          ...generatedReportData,
-          revenue: Math.abs(generatedReportData.revenue),
-        },
-        reportName,
-      };
-
-      const res = await axios.post("/api/prisma/reports/create", body);
-      if (!res.data.success) {
+      const success = await createReport(transactions, reportName);
+      if (!success) {
         setIsLoading(false);
         setErrorMessage("Error submitting report");
         return setIsError(true);
       }
+      // Refetch first: the list page may still be mounted (hidden) with the old data.
+      await queryClient.invalidateQueries({ queryKey: ["reportsData"], refetchType: "all" });
       setIsLoading(false);
       navigate("/reports");
     } catch (error) {
@@ -287,7 +261,25 @@ export default function TransactionsPage() {
   return (
     <div className="h-inherit">
       {isError && <p className="mb-4 text-danger">{errorMessage}</p>}
-      {isValid ? (
+      {failedDateRange && (
+        <div className="mb-4">
+          <LoadError
+            message="We couldn't fetch your transactions. Check your bank connections and try again."
+            onRetry={() => getTransactionData(failedDateRange)}
+            isRetrying={isLoading}
+          />
+        </div>
+      )}
+      {isAccountCheckFailed && (
+        <div className="mb-4">
+          <LoadError
+            message="We couldn't check your connected accounts."
+            onRetry={() => recheckAccounts()}
+            isRetrying={isCheckingAccounts}
+          />
+        </div>
+      )}
+      {hasConnectedAccounts && (
         <DateRangePicker
           label="Select date range to fetch transactions"
           labelPlacement="outside"
@@ -296,7 +288,8 @@ export default function TransactionsPage() {
           className="w-fit mb-4"
           isLoading={isLoading}
         />
-      ) : (
+      )}
+      {!hasConnectedAccounts && !isAccountCheckFailed && (
         <div>
           <p className="mb-4">
             You need to connect an account to fetch transactions

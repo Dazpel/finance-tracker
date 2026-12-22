@@ -1,11 +1,14 @@
-import { options } from "@api/auth/[...nextauth]/options";
 import { deleteReport } from "@lib/prisma/prismaFunctions";
-import { getServerSession } from "next-auth";
 import prisma from "@lib/prisma/prismaClient";
 import { isUuid } from "@lib/validation/uuidSchemas";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 
 export async function POST(request: Request) {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
+  if (!user) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
+
   const res = await request.json();
   const id = res.reportId;
 
@@ -23,21 +26,14 @@ export async function POST(request: Request) {
     );
   }
 
-  try {
-    const response = await deleteReport(prisma, id, session.user.email);
-    
-    if (!response.success) {
-      return Response.json({
-        success: false,
-        error: "Failed to delete report",
-      });
-    }
+  const response = await deleteReport(prisma, id, user.email);
 
-    return Response.json({ success: true });
-  } catch (error) {
-    return Response.json({
-      success: false,
-      error: error,
-    });
+  if (!response.success) {
+    return Response.json(
+      { success: false, error: "Failed to delete report" },
+      { status: 500 }
+    );
   }
+
+  return Response.json({ success: true });
 }

@@ -1,4 +1,4 @@
-import { Configuration, PlaidApi, PlaidEnvironments } from 'plaid';
+import { Configuration, PlaidApi, PlaidEnvironments } from 'plaid/legacy';
 
 const PLAID_CLIENT_ID = process.env.PLAID_CLIENT_ID;
 const PLAID_SECRET = process.env.PLAID_SECRET;
@@ -17,13 +17,4 @@ const plaidClient = new PlaidApi(
   })
 );
 
-const sessionOptions = {
-  cookieName: 'myapp_cookiename',
-  password: 'complex_password_at_least_32_characters_long',
-  // secure: true should be used in production (HTTPS) but can't be used in development (HTTP)
-  cookieOptions: {
-    secure: process.env.NODE_ENV === 'production',
-  },
-};
-
-export { plaidClient, sessionOptions };
+export { plaidClient };

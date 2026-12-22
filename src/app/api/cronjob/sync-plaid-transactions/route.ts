@@ -6,6 +6,7 @@ import {
   MAX_ACCOUNTS_PER_RUN,
   prioritizeStaleAccounts,
 } from "./_utils/selectStaleAccounts";
+import { toLoggableError } from "utils/errorLogging";
 
 export const maxDuration = 60;
 
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
         failed++;
         console.error(
           `[sync-plaid-transactions-cron] sync failed account=${acc.id}:`,
-          err
+          toLoggableError(err)
         );
       }
     }
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
       { status: 200 }
     );
   } catch (error) {
-    console.error(error);
+    console.error(toLoggableError(error));
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 }

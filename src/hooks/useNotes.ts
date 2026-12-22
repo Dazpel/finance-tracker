@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { fetchJson } from "utils/fetchJson";
 
 interface Note {
   id: string;
@@ -23,12 +24,8 @@ export const useNotes = () => {
   return useQuery({
     queryKey: ["notes"],
     queryFn: async (): Promise<Note[]> => {
-      const response = await fetch("/api/notes");
-      if (!response.ok) {
-        throw new Error("Failed to fetch notes");
-      }
-      const data = await response.json();
-      return data.notes || [];
+      const { notes } = await fetchJson<{ notes: Note[] }>("/api/notes");
+      return notes;
     },
   });
 };
@@ -55,11 +52,14 @@ export const useCreateNote = () => {
       return data.note;
     },
     onSuccess: (newNote) => {
-      // Optimistically update the cache
-      queryClient.setQueryData(["notes"], (oldNotes: Note[] = []) => [
-        newNote,
-        ...oldNotes,
-      ]);
+      // With no loaded list (it failed or is still loading), seeding the cache would
+      // show the new note as the only one, so load the real list instead.
+      if (!queryClient.getQueryData(["notes"])) {
+        queryClient.invalidateQueries({ queryKey: ["notes"] });
+        return;
+      }
+
+      queryClient.setQueryData<Note[]>(["notes"], (oldNotes = []) => [newNote, ...oldNotes]);
     },
   });
 };

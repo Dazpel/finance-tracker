@@ -5,6 +5,7 @@ import { Resend } from "resend";
 import WeeklyReportEmail, {
   type WeeklyReportCategory,
 } from "../emails/WeeklyReportEmail";
+import { formatSpending } from "./formatSpending";
 
 type SpendingBreakdown = {
     name: string;
@@ -41,7 +42,7 @@ export const sendWeeklyReportEmail = async (
 
     const categories: WeeklyReportCategory[] = spendingBreakdown.map((c) => ({
       name: c.name,
-      amountFormatted: fmtMoney(Math.abs(c.spending ?? 0)),
+      amountFormatted: formatSpending(c.spending ?? 0, fmtMoney),
     }));
 
     console.log("-----------------------------------");
@@ -55,7 +56,7 @@ export const sendWeeklyReportEmail = async (
         subject: `Your spending so far — ${periodLabel}`,
         react: React.createElement(WeeklyReportEmail, {
           periodLabel,
-          expensesFormatted: fmtMoney(expenses),
+          expensesFormatted: formatSpending(expenses, fmtMoney),
           revenueFormatted: fmtMoney(revenue),
           categories,
           reportsUrl: reportsUrl(),

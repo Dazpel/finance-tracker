@@ -3,8 +3,12 @@ import { Prisma } from "@generated/prisma/browser";
 import { z } from "zod";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 import { isCanonicalCategory } from "@lib/categories";
+import { REPORT_APPROVED } from "@lib/reports/constants";
 import { upsertCurrentMonthDraftReport } from "@lib/reports/draftReport";
+import { lockOpenMonth } from "@lib/reports/lockOpenMonth";
 import { checkThresholdsAndNotify } from "@lib/notifications/thresholdCheck";
+import { propagateCorrections } from "@lib/ai/correction-lookup/propagateCorrection";
+import { isUuid } from "@lib/validation/uuidSchemas";
 
 const BodySchema = z
   .object({
@@ -37,6 +41,9 @@ export async function PATCH(
   if (!auth.ok) return auth.response;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return Response.json({ success: false, error: "Invalid id" }, { status: 400 });
+  }
 
   let body: unknown;
   try {
@@ -55,7 +62,13 @@ export async function PATCH(
 
   const row = await prisma.syncedTransaction.findUnique({
     where: { id },
-    select: { userId: true },
+    select: {
+      userId: true,
+      merchant_name: true,
+      name: true,
+      amount: true,
+      date: true,
+    },
   });
   if (!row) {
     return Response.json({ success: false, error: "Not found" }, { status: 404 });
@@ -75,9 +88,39 @@ export async function PATCH(
   if (v.notes !== undefined) data.notes = v.notes;
   if (v.userSoftDeleted !== undefined) data.userSoftDeleted = v.userSoftDeleted;
 
-  await prisma.syncedTransaction.update({ where: { id }, data });
+  // Once the month is approved its report uses frozen rows, so this edit would
+  // appear to work and change nothing.
+  const saved = await prisma.$transaction(async (tx) => {
+    if (!(await lockOpenMonth(tx, auth.user.id, row.date))) return false;
+    await tx.syncedTransaction.update({ where: { id, userId: auth.user.id }, data });
+    return true;
+  });
+  if (!saved) {
+    return Response.json(
+      {
+        success: false,
+        error: "The report for this month is already approved",
+        code: REPORT_APPROVED,
+      },
+      { status: 409 }
+    );
+  }
 
   try {
+    // Same-merchant rows in this still-open month follow the correction.
+    // Runs before the re-draft below so the recomputed totals include them.
+    if (v.userCategoryOverride && isCanonicalCategory(v.userCategoryOverride)) {
+      await propagateCorrections(auth.user.id, [
+        {
+          id,
+          merchantName: row.merchant_name,
+          name: row.name,
+          amount: row.amount,
+          date: row.date,
+          category: v.userCategoryOverride,
+        },
+      ]);
+    }
     const now = new Date();
     await upsertCurrentMonthDraftReport(auth.user.id, now);
     await checkThresholdsAndNotify(auth.user.id, now);

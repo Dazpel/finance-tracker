@@ -1,7 +1,7 @@
 import React from "react";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
-import prisma from "@lib/prisma/prismaClient";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { getWebSession } from "@lib/auth/getWebSession";
+import Unauthorized from "@components/Unauthorized/Unauthorized";
 import { getHomeSummary } from "./data";
 import { getFirstName } from "./helpers";
 import { HomeGreeting } from "./HomeGreeting";
@@ -11,23 +11,11 @@ import { JumpBackIn } from "./JumpBackIn";
 import { EmptyState } from "./EmptyState";
 
 export const Content = async () => {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
+  if (!user) return <Unauthorized />;
 
-  if (!session?.user?.email) {
-    return <p className="text-danger">Please sign in to view your dashboard.</p>;
-  }
-
-  const user = await prisma.user.findUnique({
-    where: { email: session.user.email },
-    select: { id: true },
-  });
-
-  if (!user) {
-    return <p className="text-danger">User not found.</p>;
-  }
-
-  const summary = await getHomeSummary(user.id);
-  const firstName = getFirstName(session.user.name);
+  const [session, summary] = await Promise.all([getWebSession(), getHomeSummary(user.id)]);
+  const firstName = getFirstName(session?.user?.name);
 
   // First-run: no linked accounts yet — show the connect CTA, never a dead grid.
   if (summary.accountCount === 0) {

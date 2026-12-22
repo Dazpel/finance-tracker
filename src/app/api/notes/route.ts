@@ -1,22 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
 import prisma from "@lib/prisma/prismaClient";
-import DOMPurify from "isomorphic-dompurify";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { NoteBodySchema } from "@lib/validation/noteSchemas";
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getServerSession(options);
-    
-    if (!session?.user?.email) {
+    const user = await getAuthorizedSessionUser();
+
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const notes = await prisma.note.findMany({
       where: {
-        user: {
-          email: session.user.email,
-        },
+        userId: user.id,
       },
       orderBy: {
         createdAt: "desc",
@@ -35,36 +32,24 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getServerSession(options);
-    
-    if (!session?.user?.email) {
+    const user = await getAuthorizedSessionUser();
+
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { title, content } = await request.json();
-
-    if (!title || !content) {
+    const parsed = NoteBodySchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
       return NextResponse.json(
         { error: "Title and content are required" },
         { status: 400 }
       );
     }
 
-    // Sanitize the content to prevent XSS
-    const sanitizedContent = DOMPurify.sanitize(content);
-
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
     const note = await prisma.note.create({
       data: {
-        title,
-        content: sanitizedContent,
+        title: parsed.data.title,
+        content: parsed.data.content,
         userId: user.id,
       },
     });

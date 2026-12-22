@@ -8,11 +8,11 @@ import {
 } from "@heroui/react";
 import React, { Key } from "react";
 import { signOut, useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { getInitials } from "./helpers";
 
 export const UserDropdown = () => {
   const session = useSession();
-  const router = useRouter();
+  const user = session.data?.user;
   const handleDropdownSelect = async (actionKey: Key): Promise<void> => {
     switch (actionKey) {
       case "logout":
@@ -30,7 +30,9 @@ export const UserDropdown = () => {
             as="button"
             color="secondary"
             size="md"
-            src="https://i.pravatar.cc/150?u=a042581f4e29026704d"
+            name={user?.name || user?.email || undefined}
+            getInitials={getInitials}
+            aria-label="User menu"
           />
         </DropdownTrigger>
       </NavbarItem>
@@ -43,7 +45,7 @@ export const UserDropdown = () => {
           className="flex flex-col justify-start w-full items-start"
         >
           <p>Signed in as</p>
-          <p>{session?.data?.user?.email}</p>
+          <p>{user?.email}</p>
         </DropdownItem>
         <DropdownItem key="logout" color="danger" className="text-danger ">
           Log Out

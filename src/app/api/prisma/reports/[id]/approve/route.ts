@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
-import prisma from "@lib/prisma/prismaClient";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 import { approveReport } from "@lib/reports/approveReport";
+import { readDisplayedTotals } from "@lib/reports/readDisplayedTotals";
 import { isUuid } from "@lib/validation/uuidSchemas";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: rawId } = await params;
@@ -15,24 +14,24 @@ export async function POST(
   }
   const id = rawId;
 
-  const session = await getServerSession(options);
-  const userEmail = session?.user?.email;
-  if (!userEmail) {
-    return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
-  }
-
-  const user = await prisma.user.findUnique({
-    where: { email: userEmail },
-    select: { id: true },
-  });
+  const user = await getAuthorizedSessionUser();
   if (!user) {
     return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
   }
 
-  const result = await approveReport({ userId: user.id, reportId: id });
+  const displayed = await readDisplayedTotals(request);
+  if (!displayed.valid) {
+    return NextResponse.json({ error: "Invalid totals" }, { status: 400 });
+  }
+
+  const result = await approveReport({
+    userId: user.id,
+    reportId: id,
+    displayedTotals: displayed.totals,
+  });
   if (!result.ok) {
     return NextResponse.json(
-      { error: result.message },
+      { error: result.message, code: result.code },
       { status: result.httpStatus }
     );
   }

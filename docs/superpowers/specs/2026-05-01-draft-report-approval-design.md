@@ -4,6 +4,8 @@
 **Status:** Brainstorm complete, awaiting review before writing-plans
 **Author:** Alex (with Claude)
 
+> **Note (2026-12-22):** Q7 and the non-goal "No relaxation of the existing `PENDING_APPROVAL` recompute freeze" no longer apply. Pending totals now follow the live transactions, and approving is refused with a 409 (`TOTALS_CHANGED`) when the totals differ from the ones the user saw. The rest of this document is kept as written.
+
 ## Summary
 
 Wire up the missing UI half of an approval flow that already exists server-side: surface an "Approve" button on the report-detail page that promotes a `PENDING_APPROVAL` monthly report to `APPROVED`, snapshotting `SyncedTransaction` rows into the immutable `Transaction` table.

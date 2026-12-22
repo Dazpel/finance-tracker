@@ -45,7 +45,7 @@ export async function GET(
   } catch (error) {
     console.error("[/api/mobile/reports/[id]]", error);
     return Response.json(
-      { success: false, error: String(error) },
+      { success: false, error: "Internal server error" },
       { status: 500 }
     );
   }

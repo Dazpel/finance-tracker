@@ -1,37 +1,26 @@
 import { Suspense } from "react";
-import { getAvailableYears } from "./actions";
-import InsightsPageComponent from "../../components/InsightsPage/InsightsPage";
-import { ReportType } from "@generated/prisma/browser";
+import InsightsPageComponent from "@components/InsightsPage/InsightsPage";
+import PageLoadError from "@components/LoadError/PageLoadError";
 import PageLoader from "@components/PageLoader/PageLoader";
+import { getInsightsData } from "./_utils/getInsightsData";
+import type { InsightsSearchParams } from "./_utils/types";
 
 interface InsightsPageProps {
-  searchParams: Promise<{
-    reportId?: string;
-    reportType?: string;
-  }>;
+  searchParams: Promise<InsightsSearchParams>;
 }
 
 async function InsightsLoader({ searchParams }: InsightsPageProps) {
-  const params = await searchParams;
+  const insights = await getInsightsData(await searchParams);
 
-  // Server fetch for available years only
-  const years = await getAvailableYears();
-
-  if (!years?.success || !years?.data) {
-    return <div>Oops! there is no data to show</div>;
+  if (insights.status === "unauthorized") {
+    return <p className="text-danger">Please sign in to view insights.</p>;
   }
 
-  // Parse URL params for report-based insights
-  const reportId = params.reportId ?? undefined;
-  const reportType = params.reportType as ReportType | undefined;
+  if (insights.status === "error") {
+    return <PageLoadError message="We couldn't load your insights." />;
+  }
 
-  return (
-    <InsightsPageComponent
-      years={years?.data || 0}
-      initialReportId={reportId}
-      initialReportType={reportType}
-    />
-  );
+  return <InsightsPageComponent years={insights.earliestYear} report={insights.report} />;
 }
 
 export default function InsightsPage({ searchParams }: InsightsPageProps) {

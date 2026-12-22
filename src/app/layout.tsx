@@ -1,13 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
-import { Analytics } from "@vercel/analytics/react"
+import { Analytics } from "@vercel/analytics/next";
 import { Roboto_Flex } from "next/font/google";
 import { Providers } from "./providers";
-import { getServerSession } from "next-auth";
-import { options } from "@api/auth/[...nextauth]/options";
-import { isUserAuthorized } from "@lib/prisma/prismaFunctions";
-import prisma from "@lib/prisma/prismaClient";
+import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
+import { getWebSession } from "@lib/auth/getWebSession";
 import Unauthorized from "@components/Unauthorized/Unauthorized";
 import PageLoader from "@components/PageLoader/PageLoader";
 import "./globals.css";
@@ -31,18 +29,14 @@ const roboto = Roboto_Flex({
   variable: "--font-roboto",
 });
 
+// Fails closed: signed out or not whitelisted renders Unauthorized, and a database
+// failure throws to global-error. Pages render in parallel with this layout, and it
+// doesn't re-run on client navigation, so pages must check the user themselves too.
 async function AuthGate({ children }: { children: React.ReactNode }) {
-  const session = await getServerSession(options);
+  const user = await getAuthorizedSessionUser();
+  if (!user) return <Unauthorized />;
 
-  if (!session?.user?.email) {
-    return <Unauthorized />;
-  }
-
-  const res = await isUserAuthorized(prisma, session.user.email);
-
-  if (!res.data) {
-    return <Unauthorized />;
-  }
+  const session = await getWebSession();
 
   return (
     <Providers

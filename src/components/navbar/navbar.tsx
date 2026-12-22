@@ -3,7 +3,6 @@
 import React from "react";
 import { Navbar, NavbarContent } from "@heroui/react";
 import { BurguerButton } from "./burguer-button";
-import { NotificationsDropdown } from "./notifications-dropdown";
 import { UserDropdown } from "./user-dropdown";
 import EyeLogo from "./EyeLogo";
 
@@ -28,9 +27,8 @@ export const NavbarWrapper = ({ children }: Props) => {
         <NavbarContent className="w-full max-md:hidden"></NavbarContent>
         <NavbarContent
           justify="end"
-          className="w-fit data-[justify=end]:flex-grow-0"
+          className="w-fit data-[justify=end]:grow-0"
         >
-          <NotificationsDropdown />
           <NavbarContent>
             <UserDropdown />
           </NavbarContent>

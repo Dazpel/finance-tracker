@@ -1,5 +1,6 @@
 import type { SyncedTransaction, Transaction } from "@generated/prisma/browser";
 import { normalizeCategory, resolveCategory } from "@lib/reports/draftReport";
+import { isTransfer } from "@lib/reports/transfers/isTransfer";
 
 export function filterFrozenByCategory(
   rows: Transaction[],
@@ -15,6 +16,7 @@ export function filterFrozenByCategory(
 //   - Drop pending rows superseded by a posted counterpart (Plaid pending→posted
 //     transition where the `removed` event for the pending row hasn't arrived yet).
 //   - Skip userSoftDeleted rows.
+//   - Skip own-account transfers / card payments (isTransfer), which the totals exclude.
 //   - Resolve effective category via resolveCategory (respects userCategoryOverride).
 //
 // Dedupe runs before the soft-delete + category step so the decision is based on
@@ -37,6 +39,7 @@ export function filterAndResolve(
 
   return deduped.filter((t) => {
     if (t.userSoftDeleted) return false;
+    if (isTransfer(t)) return false;
     return resolveCategory(t) === canonicalCategoryName;
   });
 }

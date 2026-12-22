@@ -1,54 +1,52 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import FullScreenOverlay from "@components/Loader/Loader";
-import { useQuery } from "@tanstack/react-query";
+import LoadError from "@components/LoadError/LoadError";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PageLoader from "@components/PageLoader/PageLoader";
 import RecurringReportsTable from "@components/RecurringReportsTable/RecurringReportsTable";
-import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
 import { useNavigateWithPending } from "@hooks/useNavigateWithPending";
+import { useToast } from "@hooks/useToast";
+import { fetchJson } from "utils/fetchJson";
+import { RecurringReportDataDTO } from "utils/types";
 
 export type FlowType = "inflows" | "outflows";
 
 function RecurringTransactionsPage() {
-  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { errorToast } = useToast();
   const { navigate, isPending: isNavigating } = useNavigateWithPending();
-  const [error, setError] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
 
-  const { isPending, isError, data } = useQuery({
+  const { isPending, isError, isFetching, data, refetch } = useQuery({
     queryKey: ["recurringReportsData"],
     queryFn: async () => {
-      const response = await fetch("/api/reports/getReports?recurring=true");
-      const data = await response.json();
-      return data?.reportData || [];
+      const { reportData } = await fetchJson<{ reportData: RecurringReportDataDTO[] }>(
+        "/api/reports/getReports?recurring=true"
+      );
+      return reportData;
     },
   });
 
-  const handleOnEdit = (encodedURI: string): void =>
-    navigate(`/recurring-transactions/edit?data=${encodedURI}`);
+  const deleteMutation = useMutation({
+    mutationFn: (reportId: string) =>
+      fetchJson("/api/prisma/recurringReports/delete", {
+        method: "POST",
+        body: JSON.stringify({ reportId }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["recurringReportsData"] }),
+    onError: () => errorToast("Error deleting report"),
+  });
 
-  const handleOnView = (encodedURI: string): void =>
-    navigate(`/recurring-transactions/details?data=${encodedURI}`);
+  const handleOnView = (reportId: string): void =>
+    navigate(`/recurring-transactions/details?reportId=${reportId}`);
 
   const handleOnDelete = async (reportId: string): Promise<void> => {
     try {
-      setIsLoading(true);
-      const response = await fetch("/api/prisma/recurringReports/delete", {
-        method: "POST",
-        body: JSON.stringify({ reportId }),
-      });
-      const data = await response.json();
-      if (data.success) {
-        setIsLoading(false);
-        return router.refresh();
-      }
-      setIsLoading(false);
+      await deleteMutation.mutateAsync(reportId);
     } catch {
-      setError(true);
-      setErrorMessage("Error deleting report");
+      // Error handled in onError
     }
   };
 
@@ -57,18 +55,26 @@ function RecurringTransactionsPage() {
       {isPending && <PageLoader />}
       {!isPending && (
         <div className="flex flex-col gap-4">
-          <RecurringReportsTable
-            reportData={data || []}
-            handleOnEdit={handleOnEdit}
-            handleOnView={handleOnView}
-            handleOnDelete={handleOnDelete}
-          />
+          {isError && (
+            <LoadError
+              message="Could not load your recurring reports."
+              onRetry={refetch}
+              isRetrying={isFetching}
+            />
+          )}
+          {data && (
+            <RecurringReportsTable
+              reportData={data}
+              handleOnView={handleOnView}
+              handleOnDelete={handleOnDelete}
+            />
+          )}
           <Button className="w-fit" onPress={() => navigate("/recurring-transactions/create")} color="primary">
             Create New Report
           </Button>
         </div>
       )}
-      {(isLoading || isNavigating) && <FullScreenOverlay />}
+      {(deleteMutation.isPending || isNavigating) && <FullScreenOverlay />}
     </>
   );
 }

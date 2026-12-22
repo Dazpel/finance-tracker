@@ -1,29 +1,25 @@
 "use client";
 
 import { useEffect } from "react";
+import { Button } from "@heroui/react";
 
-export default function Error({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+interface ErrorPageProps {
+  error: unknown;
+  retry: () => void;
+}
+
+export default function ErrorPage({ error, retry }: ErrorPageProps) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
   return (
-    <div>
-      <h2>Something went wrong!</h2>
-      <button
-        onClick={
-          // Attempt to recover by trying to re-render the segment
-          () => reset()
-        }
-      >
+    <div className="flex flex-col items-center gap-4 py-16 text-center">
+      <h2 className="text-xl font-semibold">Something went wrong</h2>
+      <p className="text-sm text-default-500">We couldn&apos;t load this page. Please try again.</p>
+      <Button color="primary" onPress={() => retry()}>
         Try again
-      </button>
+      </Button>
     </div>
   );
 }

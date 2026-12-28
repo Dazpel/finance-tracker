@@ -9,6 +9,7 @@
  *   pnpm dlx tsx --env-file=.env scripts/backfill-plaid-webhook-url.ts
  */
 import { plaidClient } from "../src/lib/plaid";
+import { decryptSecret } from "../src/lib/crypto/decryptSecret";
 import prisma from "../src/lib/prisma/prismaClient";
 
 const main = async () => {
@@ -30,7 +31,7 @@ const main = async () => {
   for (const account of accounts) {
     try {
       await plaidClient.itemWebhookUpdate({
-        access_token: account.accessToken,
+        access_token: decryptSecret(account.accessToken),
         webhook,
       });
       console.log(`  ✓ [${account.id}] ${account.institutionName} (${account.itemId})`);

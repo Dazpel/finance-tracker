@@ -1,4 +1,5 @@
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 import { toLoggableError } from "utils/errorLogging";
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     const connections = await Promise.all(
       accounts.map(async (account) => {
         try {
-          await plaidClient.accountsGet({ access_token: account.accessToken });
+          await plaidClient.accountsGet({ access_token: decryptSecret(account.accessToken) });
           return {
             id: account.id,
             institutionName: account.institutionName,
@@ -31,6 +32,8 @@ export async function GET(request: Request) {
             createdAt: account.createdAt.toISOString(),
           };
         } catch (error: any) {
+          // Not an answer from Plaid, e.g. a wrong PLAID_TOKEN_ENCRYPTION_KEY.
+          if (!error?.response) console.error("[/api/mobile/plaid/connections GET]", toLoggableError(error));
           // Any accountsGet failure (not narrowed to ITEM_LOGIN_REQUIRED) is
           // treated as "needs update" — a broad signal is safer than missing
           // a re-auth-required state the UI should surface.

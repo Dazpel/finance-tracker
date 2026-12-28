@@ -1,4 +1,5 @@
 import { plaidClient } from "./client";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import prisma from "@lib/prisma/prismaClient";
 import { Prisma, type PlaidAccount, type PlaidCursor } from "@generated/prisma/client";
 import type { RemovedTransaction, Transaction } from "plaid/legacy";
@@ -185,7 +186,7 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
 
     try {
       const response = await plaidClient.transactionsSync({
-        access_token: account.accessToken,
+        access_token: decryptSecret(account.accessToken),
         cursor: pageCursor || undefined,
         count: PAGE_COUNT,
         options: { include_original_description: true },

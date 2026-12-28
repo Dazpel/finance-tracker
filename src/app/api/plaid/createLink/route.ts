@@ -1,4 +1,5 @@
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import prisma from "@lib/prisma/prismaClient";
 import { CountryCode, Products } from "plaid/legacy";
 import { NextResponse } from "next/server";
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
         );
       }
 
-      accessToken = account.accessToken;
+      accessToken = decryptSecret(account.accessToken);
     }
 
     const createTokenRequest = {

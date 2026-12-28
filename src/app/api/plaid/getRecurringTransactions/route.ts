@@ -1,5 +1,6 @@
 import prisma from "@lib/prisma/prismaClient";
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 import { TransactionStream } from "plaid/legacy";
 import { formatPlaidTransactions } from "utils/functions";
@@ -27,7 +28,7 @@ export async function GET() {
     await Promise.all(
       accounts.map(async (account) => {
         const response = await plaidClient.transactionsRecurringGet({
-          access_token: account.accessToken,
+          access_token: decryptSecret(account.accessToken),
         });
 
         inflows.push(...response.data.inflow_streams);

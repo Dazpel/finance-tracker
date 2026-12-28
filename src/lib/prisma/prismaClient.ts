@@ -1,5 +1,6 @@
 import { PrismaClient } from "@generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { getPgConnection } from "./pgConnection";
 
 const prismaClientSingleton = () => {
   // Fail fast with a clear message instead of letting pg fall back to libpq
@@ -12,13 +13,11 @@ const prismaClientSingleton = () => {
   // Prisma v7 requires a driver adapter. We connect through node-postgres using
   // the pooled DATABASE_URL (Supabase/Vercel pgbouncer endpoint).
   const adapter = new PrismaPg({
-    connectionString,
+    ...getPgConnection(connectionString),
     // v7 hands pooling to pg, whose connect timeout defaults to 0 (wait forever).
     // Restore Prisma v6's 5s behavior so a dead pooler fails fast.
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 300_000,
-    // The pooler terminates TLS with a cert pg can't verify in the chain.
-    ssl: { rejectUnauthorized: false },
   });
 
   return new PrismaClient({

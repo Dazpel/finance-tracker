@@ -5,6 +5,9 @@ on:
     - cron: '0 * * * *'
   workflow_dispatch:
 
+# Only calls our own API; the job needs no GitHub token.
+permissions: {}
+
 jobs:
   sync-plaid:
     runs-on: ubuntu-latest

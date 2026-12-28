@@ -2,6 +2,9 @@
 
 import { revalidateTag } from 'next/cache'
 import { plaidClient } from '@lib/plaid'
+import { decryptSecret } from '@lib/crypto/decryptSecret'
+import { encryptSecret } from '@lib/crypto/encryptSecret'
+import { getEncryptionKey } from '@lib/crypto/getEncryptionKey'
 import { accountsCacheTag } from '@lib/plaid/accountsCacheTag'
 import prisma from '@lib/prisma/prismaClient'
 import { getAuthorizedSessionUser } from '@lib/auth/getAuthorizedSessionUser'
@@ -22,6 +25,8 @@ export async function addAccountAction(publicToken: string, institutionName: str
   }
 
   try {
+    // Fail before the exchange: it creates a live connection that we could not save.
+    getEncryptionKey()
     const exchangeResponse = await plaidClient.itemPublicTokenExchange({
       public_token: publicToken,
     })
@@ -42,10 +47,11 @@ export async function addAccountAction(publicToken: string, institutionName: str
       return { success: false, error: 'Account already linked' }
     }
 
+    const encryptedToken = encryptSecret(accessToken)
     await prisma.plaidAccount.upsert({
       where: { itemId },
-      create: { institutionName, accessToken, itemId, userId: user.id },
-      update: { institutionName, accessToken },
+      create: { institutionName, accessToken: encryptedToken, itemId, userId: user.id },
+      update: { institutionName, accessToken: encryptedToken },
     })
 
     revalidateTag(accountsCacheTag(user.id), { expire: 0 })
@@ -91,7 +97,7 @@ export async function removeAccountAction(plaidAccountId: string) {
     }
 
     const response = await plaidClient.itemRemove({
-      access_token: ownedAccount.accessToken,
+      access_token: decryptSecret(ownedAccount.accessToken),
     })
 
     if (!response.data.request_id) {

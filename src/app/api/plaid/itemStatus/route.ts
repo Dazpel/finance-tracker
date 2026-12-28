@@ -1,4 +1,5 @@
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import prisma from "@lib/prisma/prismaClient";
 import { NextResponse } from "next/server";
 import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
@@ -45,7 +46,7 @@ export async function GET() {
 
         try {
           const response = await plaidClient.itemGet({
-            access_token: account.accessToken,
+            access_token: decryptSecret(account.accessToken),
           });
           const { item, status } = response.data;
 
@@ -70,7 +71,9 @@ export async function GET() {
                 }
               : null,
           };
-        } catch (error: unknown) {
+        } catch (error: any) {
+          // Not an answer from Plaid, e.g. a wrong PLAID_TOKEN_ENCRYPTION_KEY.
+          if (!error?.response) console.error("Plaid item status error:", toLoggableError(error));
           const data = (
             error as {
               response?: {

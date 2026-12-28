@@ -6,6 +6,9 @@ on:
     - cron: '0 14 * * 4'
   workflow_dispatch:
 
+# Only calls our own API; the job needs no GitHub token.
+permissions: {}
+
 jobs:
   create-report:
     runs-on: ubuntu-latest

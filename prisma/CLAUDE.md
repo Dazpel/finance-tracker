@@ -25,3 +25,5 @@
 
 - **Staging column naming:** staging columns are `<entityName>Uuid` (e.g. `reportUuid`, `plaidAccountUuid`); a bare `id` maps to `uuid`.
 - RLS posture for the `public` schema is security-critical — see `src/app/api/mobile/CLAUDE.md` before changing roles, policies, or adding new public tables.
+- **Plaid tokens are encrypted:** save `PlaidAccount.accessToken` with `encryptSecret` and read it with `decryptSecret` (`src/lib/crypto/`). The key is `PLAID_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`); if it is lost, the rows must be deleted in the database and every bank linked again. Every environment that shares a database needs the same key.
+- **No grants for `anon` / `authenticated`** on `public` tables. New tables get none by default when created by a migration. New functions do: revoke `EXECUTE` from `PUBLIC` too.

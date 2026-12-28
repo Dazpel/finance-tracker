@@ -22,6 +22,7 @@ const exchangeBody = { publicToken: "public", institutionName: "Bank" };
 describe("mobile Plaid routes invalidate the accounts cache", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("PLAID_TOKEN_ENCRYPTION_KEY", Buffer.alloc(32, 1).toString("base64"));
     requireMobileUser.mockResolvedValue({ ok: true, user: { id: "user-1" } });
     plaidClient.itemPublicTokenExchange.mockResolvedValue({ data: { access_token: "t", item_id: "i" } });
     plaidClient.itemRemove.mockResolvedValue({ data: { request_id: "r" } });
@@ -31,6 +32,21 @@ describe("mobile Plaid routes invalidate the accounts cache", () => {
   it("exchange clears the tag after linking", async () => {
     expect((await exchange(request(exchangeBody))).status).toBe(200);
     expect(revalidateTag).toHaveBeenCalledExactlyOnceWith("user-accounts-user-1", { expire: 0 });
+  });
+
+  it("exchange saves the token encrypted", async () => {
+    await exchange(request(exchangeBody));
+
+    const { create, update } = plaidAccount.upsert.mock.calls[0][0];
+    expect(create.accessToken).toMatch(/^enc:v1:/);
+    expect(update.accessToken).toBe(create.accessToken);
+  });
+
+  it("exchange does not create a Plaid connection it could not save", async () => {
+    vi.stubEnv("PLAID_TOKEN_ENCRYPTION_KEY", "");
+
+    expect((await exchange(request(exchangeBody))).status).toBe(500);
+    expect(plaidClient.itemPublicTokenExchange).not.toHaveBeenCalled();
   });
 
   it("exchange leaves the cache alone when another user owns the item", async () => {

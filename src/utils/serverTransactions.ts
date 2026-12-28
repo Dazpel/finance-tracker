@@ -5,6 +5,7 @@
 // generated client has top-level Node side-effects that defeat tree-shaking, so
 // any client component transitively importing it breaks the browser bundle.
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import { PlaidAccount } from "@generated/prisma/browser";
 import { Transaction } from "plaid/legacy";
 import { formatPlaidTransactions, isDateBeforeToday } from "./functions";
@@ -30,7 +31,7 @@ export const refreshUserTransactions = async (
     await Promise.all(
       accounts.map(async (account) => {
         const response = await plaidClient.itemGet({
-          access_token: account.accessToken || "",
+          access_token: decryptSecret(account.accessToken),
         });
 
         const lastSuccessfulUpdate = new Date(
@@ -40,7 +41,7 @@ export const refreshUserTransactions = async (
         if (isDateBeforeToday(lastSuccessfulUpdate)) {
           try {
             await plaidClient.transactionsRefresh({
-              access_token: account.accessToken || "",
+              access_token: decryptSecret(account.accessToken),
             });
           } catch (error: any) {
             console.error("Error refreshing transactions", toLoggableError(error));
@@ -86,7 +87,7 @@ export const fetchUserTransactions = async (
 
         do {
           const response = await plaidClient.transactionsGet({
-            access_token: account.accessToken || "",
+            access_token: decryptSecret(account.accessToken),
             start_date: startDate,
             end_date: endDate,
             options: {

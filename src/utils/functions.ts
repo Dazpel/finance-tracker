@@ -344,7 +344,7 @@ export const convertToCSV = (data: any) => {
     const values = headers.map(header => {
       const value = row[header];
       const formattedValue = Array.isArray(value) ? value.join(', ') : value;
-      const escaped = ('' + formattedValue).replace(/"/g, '\\"');
+      const escaped = ('' + formattedValue).replace(/"/g, '""');
       return `"${escaped}"`;
     });
     csvRows.push(values.join(','));

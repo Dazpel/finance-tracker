@@ -68,7 +68,9 @@ export async function POST(request: Request) {
         }
       } catch (error) {
         console.error(
-          `Plaid sync failed for account=${accountId} code=${webhook_code}:`,
+          "Plaid sync failed for account=%s code=%s:",
+          accountId,
+          webhook_code,
           toLoggableError(error)
         );
         return;

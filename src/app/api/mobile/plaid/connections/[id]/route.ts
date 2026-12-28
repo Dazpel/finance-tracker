@@ -1,5 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import { accountsCacheTag } from "@lib/plaid/accountsCacheTag";
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
@@ -28,7 +29,7 @@ export async function DELETE(
     }
 
     const response = await plaidClient.itemRemove({
-      access_token: account.accessToken,
+      access_token: decryptSecret(account.accessToken),
     });
 
     if (!response.data.request_id) {

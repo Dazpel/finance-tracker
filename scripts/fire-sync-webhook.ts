@@ -6,6 +6,7 @@
  *   pnpm dlx tsx --env-file=.env scripts/fire-sync-webhook.ts
  */
 import { plaidClient } from "../src/lib/plaid";
+import { decryptSecret } from "../src/lib/crypto/decryptSecret";
 import prisma from "../src/lib/prisma/prismaClient";
 import { SandboxItemFireWebhookRequestWebhookCodeEnum, WebhookType } from "plaid/legacy";
 
@@ -23,7 +24,7 @@ const main = async () => {
   for (const account of accounts) {
     try {
       await plaidClient.sandboxItemFireWebhook({
-        access_token: account.accessToken,
+        access_token: decryptSecret(account.accessToken),
         webhook_type: WebhookType.Transactions,
         webhook_code: SandboxItemFireWebhookRequestWebhookCodeEnum.SyncUpdatesAvailable,
       });

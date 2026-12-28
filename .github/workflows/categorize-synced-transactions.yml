@@ -5,6 +5,9 @@ on:
     - cron: '0 */6 * * *'
   workflow_dispatch:
 
+# Only calls our own API; the job needs no GitHub token.
+permissions: {}
+
 jobs:
   categorize:
     runs-on: ubuntu-latest

@@ -1,7 +1,9 @@
 import { cacheTag, cacheLife } from 'next/cache'
 import { plaidClient } from '@lib/plaid'
+import { decryptSecret } from '@lib/crypto/decryptSecret'
 import { accountsCacheTag } from '@lib/plaid/accountsCacheTag'
 import prisma from '@lib/prisma/prismaClient'
+import { toLoggableError } from 'utils/errorLogging'
 import type { AccountsPageProps, AccountType, AccountWithErrors, ConnectionType } from './types'
 
 // Per-user data in a cache shared by all server instances. `userId` is the cache key, so
@@ -27,7 +29,7 @@ export async function getAccountsData(userId: string): Promise<AccountsPageProps
     plaidAccounts.map(async (account) => {
       try {
         const res = await plaidClient.accountsGet({
-          access_token: account.accessToken,
+          access_token: decryptSecret(account.accessToken),
         })
         return {
           success: true as const,
@@ -42,6 +44,8 @@ export async function getAccountsData(userId: string): Promise<AccountsPageProps
           },
         }
       } catch (error: any) {
+        // Not an answer from Plaid, e.g. a wrong PLAID_TOKEN_ENCRYPTION_KEY.
+        if (!error?.response) console.error('getAccountsData failed', toLoggableError(error))
         return {
           success: false as const,
           account: {

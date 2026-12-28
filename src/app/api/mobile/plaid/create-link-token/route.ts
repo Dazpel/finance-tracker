@@ -1,4 +1,5 @@
 import { plaidClient } from "@lib/plaid";
+import { decryptSecret } from "@lib/crypto/decryptSecret";
 import { CountryCode, Products } from "plaid/legacy";
 import { z } from "zod";
 import prisma from "@lib/prisma/prismaClient";
@@ -65,7 +66,7 @@ export async function POST(request: Request) {
           { status: 404 }
         );
       }
-      requestVariables = { ...baseRequest, access_token: account.accessToken };
+      requestVariables = { ...baseRequest, access_token: decryptSecret(account.accessToken) };
     }
 
     const tokenResponse = await plaidClient.linkTokenCreate(requestVariables);

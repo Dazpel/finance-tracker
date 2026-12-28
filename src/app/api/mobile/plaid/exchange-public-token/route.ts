@@ -1,5 +1,7 @@
 import { revalidateTag } from "next/cache";
 import { plaidClient } from "@lib/plaid";
+import { encryptSecret } from "@lib/crypto/encryptSecret";
+import { getEncryptionKey } from "@lib/crypto/getEncryptionKey";
 import { accountsCacheTag } from "@lib/plaid/accountsCacheTag";
 import { z } from "zod";
 import prisma from "@lib/prisma/prismaClient";
@@ -36,6 +38,8 @@ export async function POST(request: Request) {
   const { publicToken, institutionName } = parsed.data;
 
   try {
+    // Fail before the exchange: it creates a live connection that we could not save.
+    getEncryptionKey();
     const exchangeResponse = await plaidClient.itemPublicTokenExchange({
       public_token: publicToken,
     });
@@ -63,10 +67,11 @@ export async function POST(request: Request) {
       );
     }
 
+    const encryptedToken = encryptSecret(accessToken);
     const account = await prisma.plaidAccount.upsert({
       where: { itemId },
-      create: { institutionName, accessToken, itemId, userId },
-      update: { institutionName, accessToken },
+      create: { institutionName, accessToken: encryptedToken, itemId, userId },
+      update: { institutionName, accessToken: encryptedToken },
       select: { id: true, institutionName: true },
     });
 

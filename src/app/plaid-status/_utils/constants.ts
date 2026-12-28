@@ -1,3 +1,5 @@
+import type { PairVerdict } from "@lib/plaid/duplicates/types";
+
 export const columns = [
   {
     key: "institutionName",
@@ -28,3 +30,10 @@ export const columns = [
     label: "ACTIONS",
   },
 ];
+
+export const verdictInfo: Record<PairVerdict, { label: string; color: "danger" | "warning" | "default" }> = {
+  both: { label: "Both copies", color: "danger" },
+  onlyOriginal: { label: "Only the first copy", color: "warning" },
+  onlyLateCopy: { label: "Only the late copy", color: "warning" },
+  neither: { label: "Neither copy", color: "default" },
+};

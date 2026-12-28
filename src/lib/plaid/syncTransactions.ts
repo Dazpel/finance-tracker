@@ -11,6 +11,9 @@ import {
   rememberPendingRows,
 } from "./carryover/helpers";
 import type { CarriedFields } from "./carryover/types";
+import { planLateCopies, planLateCopyRestore } from "./duplicates/guard";
+import { isGuardActive } from "./duplicates/helpers";
+import type { LateCopyRun } from "./duplicates/types";
 
 const MUTATION_ERROR = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
 const UPSERT_CHUNK_SIZE = 100;
@@ -177,6 +180,16 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
   // mutation retry on purpose — rows deleted on the abandoned attempt cannot be
   // re-read from the DB, so this memory is all that is left of them.
   const carriedByPendingId = new Map<string, CarriedFields>();
+  // Some connections send a posted purchase again about 14 days later under a new
+  // id and never remove the first one. See ./duplicates.
+  const guardActive = isGuardActive(
+    account.institutionName,
+    account.cursor?.lastSyncAt ?? null,
+    new Date()
+  );
+  // Run-scoped for the same reason as carriedByPendingId: Plaid may remove the first
+  // copy on one page and add the late one on a later page.
+  const lateCopyRun: LateCopyRun = { removedFirstCopies: new Map(), replacementIds: new Set() };
 
   while (hasMore) {
     let added: Transaction[];
@@ -253,6 +266,13 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
       await Promise.all(ops);
     }
 
+    // Late copies are saved but hidden, so one can be shown again if Plaid ever
+    // removes the first copy. Only the create branch hides: a row that already
+    // exists keeps whatever the user chose.
+    const lateCopies = guardActive
+      ? await planLateCopies(account.id, added, lateCopyRun)
+      : undefined;
+
     // update payload deliberately excludes every user-intent field (see
     // ./carryover/types) so Plaid MODIFIED cannot overwrite user edits.
     const upsertOps = [...added, ...modified].map((t) => {
@@ -260,7 +280,10 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
       const carried = t.pending_transaction_id
         ? carriedByPendingId.get(t.pending_transaction_id)
         : undefined;
-      const createData = mergeCarriedIntoCreate(data, carried);
+      const createData = {
+        ...mergeCarriedIntoCreate(data, carried),
+        ...lateCopies?.get(t.transaction_id),
+      };
       return prisma.syncedTransaction.upsert({
         where: {
           transaction_id_plaidAccountId: {
@@ -298,12 +321,19 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
       });
       rememberPendingRows(carriedByPendingId, beingRemoved);
 
-      await prisma.syncedTransaction.deleteMany({
-        where: {
-          plaidAccountId: account.id,
-          transaction_id: { in: removeIds },
-        },
-      });
+      // Read before the delete: afterwards the first copy, and the edits on it, are
+      // gone. One transaction, so a crash cannot leave a late copy shown while its
+      // first copy is still there.
+      const restoreWrites = await planLateCopyRestore(account, removeIds, lateCopyRun);
+      await prisma.$transaction([
+        ...restoreWrites,
+        prisma.syncedTransaction.deleteMany({
+          where: {
+            plaidAccountId: account.id,
+            transaction_id: { in: removeIds },
+          },
+        }),
+      ]);
     }
 
     await prisma.plaidCursor.upsert({

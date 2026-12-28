@@ -21,4 +21,16 @@ describe("categorize SYSTEM_PROMPT ↔ CANONICAL_CATEGORIES", () => {
       expect(SYSTEM_PROMPT, `prompt omits "${category}"`).toContain(category);
     }
   });
+
+  it("routes housing and insurance costs instead of leaving them to the Others default", () => {
+    const rule = (pattern: RegExp) => SYSTEM_PROMPT.split("\n").find((line) => pattern.test(line));
+    expect(rule(/- mortgage/)).toMatch(/rent.*condo.*=> Bills & Utilities/);
+    expect(rule(/- home .*insurance/)).toMatch(/=> Bills & Utilities/);
+    expect(rule(/- car insurance/)).toMatch(/=> Car/);
+  });
+
+  it("sends bakeries and dessert shops to Food & Drink, whatever their Plaid leaf", () => {
+    const rule = SYSTEM_PROMPT.split("\n").find((line) => /- baker/.test(line));
+    expect(rule).toMatch(/dessert.*Food and Beverage Store.*=> Food & Drink/);
+  });
 });

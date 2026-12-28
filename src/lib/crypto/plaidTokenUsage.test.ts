@@ -18,6 +18,7 @@ const { plaid, db } = vi.hoisted(() => ({
       findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn(),
     },
     plaidSyncLock: { create: vi.fn(), deleteMany: vi.fn() },
+    syncedTransaction: { findMany: vi.fn() },
   },
 }));
 const user = { id: "user-1", email: "ada@example.com" };
@@ -34,6 +35,7 @@ import { DELETE as mobileRemove } from "@api/mobile/plaid/connections/[id]/route
 import { GET as mobileConnections } from "@api/mobile/plaid/connections/route";
 import { POST as mobileLinkToken } from "@api/mobile/plaid/create-link-token/route";
 import { POST as webLinkToken } from "@api/plaid/createLink/route";
+import { GET as duplicateCheck } from "@api/plaid/duplicateCheck/route";
 import { GET as recurring } from "@api/plaid/getRecurringTransactions/route";
 import { GET as itemStatus } from "@api/plaid/itemStatus/route";
 import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
@@ -51,6 +53,7 @@ const readers: [string, PlaidMethod, () => Promise<unknown>][] = [
   ["web remove", "itemRemove", () => removeAccountAction(ID)],
   ["web link token", "linkTokenCreate", () => webLinkToken(request({ updateMode: true, plaidAccountId: ID }))],
   ["web item status", "itemGet", () => itemStatus()],
+  ["web duplicate check", "transactionsGet", () => duplicateCheck()],
   ["recurring transactions", "transactionsRecurringGet", () => recurring()],
   ["transaction refresh: item", "itemGet", () => refreshUserTransactions([stored()])],
   ["transaction refresh: refresh", "transactionsRefresh", () => refreshUserTransactions([stored()])],
@@ -75,6 +78,12 @@ describe("stored Plaid tokens", () => {
     db.plaidAccount.findUnique.mockImplementation(async () => ({ ...row, ...stored() }));
     db.plaidSyncLock.create.mockResolvedValue({ acquiredAt: new Date() });
     db.plaidSyncLock.deleteMany.mockResolvedValue({ count: 1 });
+    // A purchase saved twice, 14 days apart: the duplicate check only asks Plaid about those.
+    const purchase = { plaidAccountId: ID, account_id: "a", name: "Shop", amount: 5, date: "2026-12-01" };
+    db.syncedTransaction.findMany.mockResolvedValue([
+      { ...purchase, transaction_id: "t1", pending_transaction_id: "p1", createdAt: new Date("2026-12-01") },
+      { ...purchase, transaction_id: "t2", pending_transaction_id: null, createdAt: new Date("2026-12-15") },
+    ]);
     // Only what was sent matters, so every Plaid call fails, except the one that leads to
     // a second call (an item last updated long ago is then refreshed).
     Object.values(plaid).forEach((method) => method.mockRejectedValue(new Error("stop here")));

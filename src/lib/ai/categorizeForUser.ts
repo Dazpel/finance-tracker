@@ -173,16 +173,19 @@ export async function categorizeForUser(
       amount: r.amount,
     }));
 
-    let assignments: Map<string, CategorizeResult>;
-    try {
-      assignments = await categorizeBatch(inputs, examples, correctionMap);
-    } catch (err) {
-      console.error(`[categorizeForUser] AI batch failed user=${userId}:`, err);
-      totalFailed += chunk.length;
-      continue;
+    const { assignments, modelFailure } = await categorizeBatch(inputs, examples, correctionMap);
+    // Rows the failed call was asked about stay pending, so a later run retries them.
+    const failedIds = new Set(modelFailure?.ids);
+    if (modelFailure) {
+      console.error(
+        `[categorizeForUser] AI batch failed user=${userId} count=${failedIds.size}:`,
+        modelFailure.error
+      );
+      totalFailed += failedIds.size;
     }
+    const answered = chunk.filter((r) => !failedIds.has(r.id));
 
-    const missingIds = chunk
+    const missingIds = answered
       .filter((r) => !assignments.has(r.id))
       .map((r) => r.id);
     if (missingIds.length > 0) {
@@ -203,7 +206,7 @@ export async function categorizeForUser(
         ids: string[];
       }
     >();
-    for (const r of chunk) {
+    for (const r of answered) {
       // Fallback to "Others"/ai when the model omits an id so the row exits the
       // pending pool and we don't re-spend tokens on it forever.
       const res: CategorizeResult = assignments.get(r.id) ?? {

@@ -1,3 +1,8 @@
+import type { CarriedFields } from '../carryover/types';
+
+// What a late copy is created with, on top of what Plaid sent.
+export type LateCopyFields = Partial<CarriedFields>;
+
 export type SavedRow = {
   plaidAccountId: string;
   account_id: string;

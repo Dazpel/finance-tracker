@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type Row = Record<string, unknown> & { transaction_id: string; userSoftDeleted: boolean };
 
 const { state, transactionsSync } = vi.hoisted(() => ({
-  state: { rows: [] as Row[], institutionName: '', lastSyncAt: null as Date | null },
+  state: { rows: [] as Row[], institutionName: '', lastSyncAt: null as Date | null, failNextDelete: false },
   transactionsSync: vi.fn(),
 }));
 
@@ -18,6 +18,11 @@ vi.mock('@lib/prisma/prismaClient', () => {
       return list ? list.includes(row[key]) : row[key] === value;
     });
   const update = (row: Row, data: object) => Object.assign(row, data);
+  // Lazy, like Prisma: nothing is written until the operation is awaited or $transaction runs it.
+  const lazy = (run: () => unknown) => ({
+    then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
+      Promise.resolve().then(run).then(resolve, reject),
+  });
   return {
     default: {
       plaidAccount: {
@@ -34,13 +39,17 @@ vi.mock('@lib/prisma/prismaClient', () => {
       syncedTransaction: {
         findMany: async ({ where }: { where: Where }) =>
           state.rows.filter((row) => matches(row, where)).map((row) => ({ ...row })),
-        updateMany: async ({ where, data }: { where: Where; data: object }) =>
-          state.rows.filter((row) => matches(row, where)).forEach((row) => update(row, data)),
-        deleteMany: async ({ where }: { where: Where }) => {
-          state.rows = state.rows.filter((row) => !matches(row, where));
-        },
-        // Lazy, like Prisma: nothing is written until $transaction runs it.
-        upsert: (args: { where: Record<string, Where>; create: Row; update: object }) => async () => {
+        updateMany: ({ where, data }: { where: Where; data: object }) =>
+          lazy(() => state.rows.filter((row) => matches(row, where)).forEach((row) => update(row, data))),
+        deleteMany: ({ where }: { where: Where }) =>
+          lazy(() => {
+            if (state.failNextDelete) {
+              state.failNextDelete = false;
+              throw new Error('database down');
+            }
+            state.rows = state.rows.filter((row) => !matches(row, where));
+          }),
+        upsert: (args: { where: Record<string, Where>; create: Row; update: object }) => lazy(() => {
           const existing = state.rows.find((row) => matches(row, args.where.transaction_id_plaidAccountId));
           if (existing) return update(existing, args.update);
           const defaults = {
@@ -53,10 +62,17 @@ vi.mock('@lib/prisma/prismaClient', () => {
           };
           const id = `row-${args.create.transaction_id}`;
           return state.rows.push(Object.assign(defaults, args.create, { id }));
-        },
+        }),
       },
-      $transaction: async (operations: (() => Promise<unknown>)[]) => {
-        for (const run of operations) await run();
+      // All or nothing.
+      $transaction: async (operations: PromiseLike<unknown>[]) => {
+        const before = state.rows.map((row) => ({ ...row }));
+        try {
+          for (const operation of operations) await operation;
+        } catch (error) {
+          state.rows = before;
+          throw error;
+        }
       },
     },
   };
@@ -79,12 +95,22 @@ const linked = { pending_transaction_id: 'pending' };
 
 type Update = { added?: object[]; modified?: object[]; removed?: string[]; lastSyncAt?: Date | null };
 
-const syncOn = async (day: string, update: Update) => {
+// Each update is one page of the same sync. 'mutation' is Plaid asking to start over.
+const syncOn = async (day: string, ...pages: (Update | 'mutation')[]) => {
   vi.setSystemTime(new Date(`${day}T12:00:00Z`));
-  state.lastSyncAt = update.lastSyncAt === undefined ? new Date(Date.now() - 6 * HOUR_MS) : update.lastSyncAt;
-  const removed = (update.removed ?? []).map((transaction_id) => ({ transaction_id }));
-  transactionsSync.mockResolvedValueOnce({
-    data: { added: update.added ?? [], modified: update.modified ?? [], removed, has_more: false, next_cursor: 'c' },
+  const [{ lastSyncAt }] = pages as Update[];
+  state.lastSyncAt = lastSyncAt === undefined ? new Date(Date.now() - 6 * HOUR_MS) : lastSyncAt;
+  pages.forEach((page, index) => {
+    if (page === 'mutation') {
+      const data = { error_code: 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION' };
+      transactionsSync.mockRejectedValueOnce({ response: { data } });
+      return;
+    }
+    const removed = (page.removed ?? []).map((transaction_id) => ({ transaction_id }));
+    const has_more = index < pages.length - 1;
+    transactionsSync.mockResolvedValueOnce({
+      data: { added: page.added ?? [], modified: page.modified ?? [], removed, has_more, next_cursor: 'c' },
+    });
   });
   await syncTransactionsForAccount('item', { skipDraftRecompute: true });
 };
@@ -94,7 +120,7 @@ const find = (id: string) => state.rows.find((row) => row.transaction_id === id)
 beforeEach(() => {
   vi.useFakeTimers();
   transactionsSync.mockReset();
-  Object.assign(state, { rows: [], institutionName: 'Coinbase One Card', lastSyncAt: null });
+  Object.assign(state, { rows: [], institutionName: 'Coinbase One Card', lastSyncAt: null, failNextDelete: false });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -240,6 +266,86 @@ describe('late copy guard', () => {
       notes: 'mine',
       userCategoryOverride: 'Groceries',
       categorySource: 'user',
+    });
+  });
+
+  // The user removed the extra copy by hand. When the first one goes too, the purchase
+  // must not disappear, so the copy needs no note from the guard to come back.
+  it('brings back a copy the user removed as a duplicate', async () => {
+    await syncOn('2026-12-14', { added: [first] });
+    await syncOn('2026-12-28', { added: [late], lastSyncAt: null });
+    find('late')!.userSoftDeleted = true;
+    await syncOn('2027-01-10', { removed: ['first'] });
+    expect(visible()).toEqual(['late']);
+  });
+
+  it('prefers a category the user chose over an automatic one', async () => {
+    await syncOn('2026-12-14', { added: [first] });
+    await syncOn('2026-12-28', { added: [late] });
+    Object.assign(find('first')!, { userCategoryOverride: 'Shopping', categorySource: 'ai' });
+    Object.assign(find('late')!, { userCategoryOverride: 'Groceries', categorySource: 'user' });
+    await syncOn('2027-01-10', { removed: ['first'] });
+    expect(find('late')).toMatchObject({ userCategoryOverride: 'Groceries', categorySource: 'user' });
+  });
+
+  it('keeps the edits on the first copy when both have some, as only that one was visible', async () => {
+    await syncOn('2026-12-14', { added: [first] });
+    await syncOn('2026-12-28', { added: [late] });
+    Object.assign(find('first')!, { notes: 'new', userCategoryOverride: 'Shopping', categorySource: 'user' });
+    Object.assign(find('late')!, { notes: 'old', userCategoryOverride: 'Groceries', categorySource: 'user' });
+    await syncOn('2027-01-10', { removed: ['first'] });
+    expect(find('late')).toMatchObject({ notes: 'new', userCategoryOverride: 'Shopping' });
+  });
+
+  it('shows one copy, not two, when the delete fails and the sync runs again', async () => {
+    const [first2, late2] = [purchase('first-2', '2026-12-13', linked), purchase('late-2', '2026-12-14')];
+    await syncOn('2026-12-14', { added: [first, first2] });
+    await syncOn('2026-12-28', { added: [late, late2] });
+    state.failNextDelete = true;
+    await expect(syncOn('2027-01-10', { removed: ['first'] })).rejects.toThrow('database down');
+    expect(visible()).toHaveLength(2);
+    await syncOn('2027-01-10', { removed: ['first'] });
+    expect(visible()).toHaveLength(2);
+  });
+
+  describe('when Plaid removes the first copy on one page and adds the late one on the next', () => {
+    const pages = [{ removed: ['first'] }, { added: [late] }];
+
+    it.each([
+      ['in one go', pages],
+      ['after starting over', [pages[0], 'mutation' as const, ...pages]],
+      ['after starting over at the end', [...pages, 'mutation' as const, ...pages]],
+    ])('keeps the edits, %s', async (_name, sent) => {
+      await syncOn('2026-12-14', { added: [first] });
+      Object.assign(find('first')!, { notes: 'party', userCategoryOverride: 'Groceries', categorySource: 'user' });
+      await syncOn('2026-12-28', ...sent);
+      expect(state.rows).toHaveLength(1);
+      expect(find('late')).toMatchObject({
+        userSoftDeleted: false,
+        notes: 'party',
+        userCategoryOverride: 'Groceries',
+        categorySource: 'user',
+      });
+    });
+
+    it('keeps a purchase the user removed removed', async () => {
+      await syncOn('2026-12-14', { added: [first] });
+      find('first')!.userSoftDeleted = true;
+      await syncOn('2026-12-28', ...pages);
+      expect(visible()).toEqual([]);
+    });
+
+    it('does not hide it as a copy of another identical purchase', async () => {
+      await syncOn('2026-12-14', { added: [purchase('first-2', '2026-12-13', linked), first] });
+      await syncOn('2026-12-28', ...pages);
+      expect(visible()).toEqual(['first-2', 'late']);
+    });
+
+    it('uses a removed first copy only once', async () => {
+      await syncOn('2026-12-14', { added: [first] });
+      find('first')!.userSoftDeleted = true;
+      await syncOn('2026-12-28', ...pages, { added: [purchase('real', '2026-12-14')] });
+      expect(visible()).toEqual(['real']);
     });
   });
 });

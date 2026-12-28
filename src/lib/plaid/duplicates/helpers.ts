@@ -1,4 +1,5 @@
 import type { Transaction } from 'plaid/legacy';
+import { isTransfer } from '@lib/reports/transfers/isTransfer';
 import {
   CHECK_RULE,
   DATE_PADDING_DAYS,
@@ -70,8 +71,15 @@ export const isGuardActive = (institutionName: string, lastSyncAt: Date | null, 
   lastSyncAt !== null &&
   now.getTime() - lastSyncAt.getTime() <= MAX_SYNC_PAUSE_DAYS * DAY_MS;
 
+export const isHiddenPair = ({ original, lateCopy }: LateCopyPair): boolean =>
+  Boolean(original.userSoftDeleted || lateCopy.userSoftDeleted);
+
+// The same rows that computeReportTotals adds up.
+const isInReports = ({ userSoftDeleted, category, categorySource }: SavedRow): boolean =>
+  !userSoftDeleted && !isTransfer({ category: category ?? [], categorySource });
+
 export const isCountedTwice = ({ original, lateCopy }: LateCopyPair): boolean =>
-  !original.userSoftDeleted && !lateCopy.userSoftDeleted;
+  isInReports(original) && isInReports(lateCopy);
 
 const shiftDate = (date: string, days: number) =>
   new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);

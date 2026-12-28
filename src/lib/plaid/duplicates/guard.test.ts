@@ -348,4 +348,29 @@ describe('late copy guard', () => {
       expect(visible()).toEqual(['real']);
     });
   });
+
+  describe('two identical purchases, both replaced in one sync', () => {
+    const first2 = purchase('first-2', '2026-12-13', linked);
+    const late2 = purchase('late-2', '2026-12-14');
+    const [one, two] = [{ added: [late], removed: ['first'] }, { added: [late2], removed: ['first-2'] }];
+
+    it.each([
+      ['the second copy arrives alone', [one, { added: [late2] }], ['first-2', 'late']],
+      ['Plaid asks to start over', [one, 'mutation' as const, one, { added: [late2] }], ['first-2', 'late']],
+      ['the first copy left a page earlier', [{ removed: ['first'] }, { added: [late] }, { added: [late2] }], ['first-2', 'late']],
+      ['both are replaced', [one, two], ['late', 'late-2']],
+      ['the second first copy leaves before its copy arrives', [one, { removed: ['first-2'] }, { added: [late2] }], ['late', 'late-2']],
+    ])('counts two when %s', async (_name, sent, expected) => {
+      await syncOn('2026-12-14', { added: [first, first2] });
+      await syncOn('2026-12-28', ...sent);
+      expect(visible()).toEqual(expected);
+    });
+
+    it('counts one when the user had removed the first of them', async () => {
+      await syncOn('2026-12-14', { added: [first, first2] });
+      find('first')!.userSoftDeleted = true;
+      await syncOn('2026-12-28', one, { removed: ['first-2'] }, { added: [late2] });
+      expect(visible()).toEqual(['late-2']);
+    });
+  });
 });

@@ -3,7 +3,7 @@ import { getAuthorizedSessionUser } from '@lib/auth/getAuthorizedSessionUser';
 import { decryptSecret } from '@lib/crypto/decryptSecret';
 import { LOOKBACK_DAYS } from '@lib/plaid/duplicates/constants';
 import { fetchPlaidTransactions } from '@lib/plaid/duplicates/fetchPlaidTransactions';
-import { checkPair, findLateCopies, getCheckRange, isCountedTwice } from '@lib/plaid/duplicates/helpers';
+import { checkPair, findLateCopies, getCheckRange, isCountedTwice, isHiddenPair } from '@lib/plaid/duplicates/helpers';
 import type { DuplicateCheckConnection } from '@lib/plaid/duplicates/types';
 import prisma from '@lib/prisma/prismaClient';
 import { toLoggableError } from 'utils/errorLogging';
@@ -38,6 +38,8 @@ export async function GET() {
           account_id: true,
           transaction_id: true,
           userSoftDeleted: true,
+          category: true,
+          categorySource: true,
           pending_transaction_id: true,
           name: true,
           amount: true,
@@ -58,6 +60,7 @@ export async function GET() {
           institutionName,
           pairsFound: pairs.length,
           pairsCountedTwice: pairs.filter(isCountedTwice).length,
+          pairsHidden: pairs.filter(isHiddenPair).length,
         };
         if (pairs.length === 0) return { ...base, error: null, source: null, pairs: [] };
 

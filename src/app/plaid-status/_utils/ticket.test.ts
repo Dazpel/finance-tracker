@@ -48,6 +48,7 @@ describe('ticket details', () => {
       error: null,
       pairsFound: 2,
       pairsCountedTwice: 2,
+      pairsHidden: 0,
       source: { itemId: 'item-1', institutionId: 'ins_1', requestIds: ['r1', 'r2'], checkedAt: 'now' },
       pairs: [pair('2026-12-13', '2026-12-13'), gone],
     });

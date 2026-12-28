@@ -1,7 +1,7 @@
 import { plaidClient } from "./client";
 import { decryptSecret } from "@lib/crypto/decryptSecret";
 import prisma from "@lib/prisma/prismaClient";
-import { Prisma, type PlaidAccount, type PlaidCursor, type SyncedTransaction } from "@generated/prisma/client";
+import { Prisma, type PlaidAccount, type PlaidCursor } from "@generated/prisma/client";
 import type { RemovedTransaction, Transaction } from "plaid/legacy";
 import { upsertCurrentMonthDraftReport } from "@lib/reports/draftReport";
 import { CARRIED_SELECT } from "./carryover/constants";
@@ -13,6 +13,7 @@ import {
 import type { CarriedFields } from "./carryover/types";
 import { planLateCopies, planLateCopyRestore } from "./duplicates/guard";
 import { isGuardActive } from "./duplicates/helpers";
+import type { LateCopyRun } from "./duplicates/types";
 
 const MUTATION_ERROR = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
 const UPSERT_CHUNK_SIZE = 100;
@@ -188,7 +189,7 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
   );
   // Run-scoped for the same reason as carriedByPendingId: Plaid may remove the first
   // copy on one page and add the late one on a later page.
-  const removedFirstCopies = new Map<string, SyncedTransaction>();
+  const lateCopyRun: LateCopyRun = { removedFirstCopies: new Map(), replacementIds: new Set() };
 
   while (hasMore) {
     let added: Transaction[];
@@ -269,7 +270,7 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
     // removes the first copy. Only the create branch hides: a row that already
     // exists keeps whatever the user chose.
     const lateCopies = guardActive
-      ? await planLateCopies(account.id, added, removedFirstCopies)
+      ? await planLateCopies(account.id, added, lateCopyRun)
       : undefined;
 
     // update payload deliberately excludes every user-intent field (see
@@ -323,9 +324,9 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
       // Read before the delete: afterwards the first copy, and the edits on it, are
       // gone. One transaction, so a crash cannot leave a late copy shown while its
       // first copy is still there.
-      const { writes, unmatched } = await planLateCopyRestore(account, removeIds);
+      const restoreWrites = await planLateCopyRestore(account, removeIds, lateCopyRun);
       await prisma.$transaction([
-        ...writes,
+        ...restoreWrites,
         prisma.syncedTransaction.deleteMany({
           where: {
             plaidAccountId: account.id,
@@ -333,7 +334,6 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
           },
         }),
       ]);
-      unmatched.forEach((row) => removedFirstCopies.set(row.transaction_id, row));
     }
 
     await prisma.plaidCursor.upsert({

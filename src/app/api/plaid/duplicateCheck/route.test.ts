@@ -77,8 +77,22 @@ describe('duplicate check', () => {
     expect(connections[1]).toMatchObject({
       pairsFound: 1,
       pairsCountedTwice: 0,
+      pairsHidden: 1,
       pairs: [{ countedTwice: false, original: { hidden: false }, lateCopy: { hidden: true } }],
     });
+  });
+
+  it.each([
+    ['a card payment', {}, 0],
+    ['a card payment the user gave a category', { categorySource: 'user' }, 1],
+  ])('counts %s like reports do', async (_name, extra, pairsCountedTwice) => {
+    const payment = { category: ['Payment', 'Credit Card'], ...extra };
+    db.syncedTransaction.findMany.mockResolvedValue([{ ...t1, ...payment }, { ...t2, ...payment }]);
+    transactionsGet.mockResolvedValueOnce(page(['t1', 't2'], 2));
+
+    const { connections } = await (await GET()).json();
+    expect(connections[1]).toMatchObject({ pairsFound: 1, pairsCountedTwice, pairsHidden: 0 });
+    expect(db.syncedTransaction.findMany.mock.calls[0][0].select).toMatchObject({ category: true, categorySource: true });
   });
 
   it('reports an error, not a missing copy, when the Plaid list is incomplete', async () => {

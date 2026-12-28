@@ -1,9 +1,9 @@
 import type { Transaction } from 'plaid/legacy';
-import type { Prisma, SyncedTransaction } from '@generated/prisma/client';
+import type { Prisma } from '@generated/prisma/client';
 import prisma from '@lib/prisma/prismaClient';
 import { GUARD_RULE, GUARDED_INSTITUTIONS, HIDDEN_COPY_NOTE, NOTE_SEPARATOR } from './constants';
 import { findLateCopies } from './helpers';
-import type { LateCopyFields, SavedRow } from './types';
+import type { LateCopyFields, LateCopyRun, SavedRow } from './types';
 
 // Every posted row with one of these names, hidden ones included: a copy that is
 // already hidden still uses up its first copy.
@@ -18,17 +18,18 @@ const withoutHiddenNote = (notes: string | null): string | null =>
 // Decides how the late copies among the transactions Plaid just added are saved: the
 // result maps their ids to the fields to create them with.
 //
-// `removedFirstCopies` left earlier in this run, so their late copy replaces them and
-// takes over what the user did with them. They are matched before anything else and
-// used once: with identical purchases, the late copy would otherwise be hidden as a
-// copy of another one, and a real purchase would be lost.
+// A first copy removed earlier in this run is replaced by its late copy, which takes over
+// what the user did with it. These are matched before anything else and used once: with
+// identical purchases, the late copy would otherwise be hidden as a copy of another one,
+// and a real purchase would be lost.
 //
-// All other late copies are hidden. A first copy that leaves in this same page still
+// All other late copies are hidden. Replacements are skipped here: their own first copy
+// is gone, and they would use up the one of an identical purchase. A first copy that leaves in this same page still
 // counts: planLateCopyRestore runs right after and shows the late one again.
 export const planLateCopies = async (
   plaidAccountId: string,
   added: Transaction[],
-  removedFirstCopies: Map<string, SyncedTransaction>
+  { removedFirstCopies, replacementIds }: LateCopyRun
 ): Promise<Map<string, LateCopyFields>> => {
   const plan = new Map<string, LateCopyFields>();
   const candidates = added.filter((t) => !t.pending && !t.pending_transaction_id);
@@ -54,6 +55,7 @@ export const planLateCopies = async (
     const original = removedFirstCopies.get(pair.original.transaction_id);
     if (!original) continue;
     removedFirstCopies.delete(original.transaction_id);
+    replacementIds.add(pair.lateCopy.transaction_id);
     const { userSoftDeleted, notes, userCategoryOverride, categorySource, userAmountOverride } = original;
     plan.set(pair.lateCopy.transaction_id, {
       userSoftDeleted,
@@ -66,7 +68,8 @@ export const planLateCopies = async (
 
   const unmatched = fresh.filter((row) => !plan.has(row.transaction_id));
   const unmatchedIds = new Set(unmatched.map((row) => row.transaction_id));
-  for (const { lateCopy } of findLateCopies([...saved, ...unmatched], GUARD_RULE)) {
+  const available = saved.filter((row) => !replacementIds.has(row.transaction_id));
+  for (const { lateCopy } of findLateCopies([...available, ...unmatched], GUARD_RULE)) {
     if (!unmatchedIds.has(lateCopy.transaction_id)) continue;
     plan.set(lateCopy.transaction_id, { userSoftDeleted: true, notes: HIDDEN_COPY_NOTE });
   }
@@ -81,7 +84,8 @@ export const planLateCopies = async (
 // of `removeIds`: if only they were saved, the next run would find the first copy still
 // there and show the late copy of another identical purchase as well.
 //
-// `unmatched` are the first copies without a late copy yet, for planLateCopies.
+// Records in `run` which late copies became replacements, and which first copies have no
+// late copy yet, for planLateCopies.
 //
 // Only first copies leaving now and late copies still hidden are paired. With identical
 // purchases, a late copy that is already visible would otherwise claim the wrong first
@@ -92,9 +96,10 @@ export const planLateCopies = async (
 // amount or date of one copy in between, the late copy stays hidden.
 export const planLateCopyRestore = async (
   account: { id: string; institutionName: string },
-  removeIds: string[]
-): Promise<{ writes: Prisma.PrismaPromise<unknown>[]; unmatched: SyncedTransaction[] }> => {
-  if (!GUARDED_INSTITUTIONS.includes(account.institutionName)) return { writes: [], unmatched: [] };
+  removeIds: string[],
+  { removedFirstCopies, replacementIds }: LateCopyRun
+): Promise<Prisma.PrismaPromise<unknown>[]> => {
+  if (!GUARDED_INSTITUTIONS.includes(account.institutionName)) return [];
 
   const leaving = await prisma.syncedTransaction.findMany({
     where: { plaidAccountId: account.id, pending: false, transaction_id: { in: removeIds } },
@@ -102,12 +107,13 @@ export const planLateCopyRestore = async (
   const originals = new Map(
     leaving.filter((row) => row.pending_transaction_id).map((row) => [row.transaction_id, row])
   );
-  if (originals.size === 0) return { writes: [], unmatched: [] };
+  if (originals.size === 0) return [];
 
   const rows = await findPostedRows(account.id, [...new Set([...originals.values()].map(({ name }) => name))]);
   const hidden = new Map(
     rows
-      .filter((row) => row.userSoftDeleted && !removeIds.includes(row.transaction_id))
+      .filter(({ userSoftDeleted, transaction_id }) => userSoftDeleted && !removeIds.includes(transaction_id))
+      .filter(({ transaction_id }) => !replacementIds.has(transaction_id))
       .map((row) => [row.transaction_id, row])
   );
 
@@ -117,6 +123,7 @@ export const planLateCopyRestore = async (
     const lateCopy = hidden.get(pair.lateCopy.transaction_id);
     if (!original || !lateCopy) continue;
     originals.delete(original.transaction_id);
+    replacementIds.add(lateCopy.transaction_id);
     if (original.userSoftDeleted) continue;
 
     // The first copy's edits win: it was the visible one, so they are the newest. Only an
@@ -138,5 +145,6 @@ export const planLateCopyRestore = async (
       })
     );
   }
-  return { writes, unmatched: [...originals.values()] };
+  originals.forEach((row, id) => removedFirstCopies.set(id, row));
+  return writes;
 };

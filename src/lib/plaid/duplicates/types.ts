@@ -1,7 +1,17 @@
+import type { CategorySource, SyncedTransaction } from '@generated/prisma/client';
 import type { CarriedFields } from '../carryover/types';
 
 // What a late copy is created with, on top of what Plaid sent.
 export type LateCopyFields = Partial<CarriedFields>;
+
+// What one sync run remembers about purchases whose first copy Plaid removed. It is not
+// saved, so it does not reach the next run.
+export type LateCopyRun = {
+  // First copies removed before their late copy arrived.
+  removedFirstCopies: Map<string, SyncedTransaction>;
+  // Ids of late copies that took the place of a removed first copy.
+  replacementIds: Set<string>;
+};
 
 export type SavedRow = {
   plaidAccountId: string;
@@ -10,6 +20,8 @@ export type SavedRow = {
   pending_transaction_id: string | null;
   // Left out for a row that is not saved yet.
   userSoftDeleted?: boolean;
+  category?: string[];
+  categorySource?: CategorySource | null;
   name: string;
   amount: number;
   date: string;
@@ -58,7 +70,7 @@ export type CheckedPair = {
   original: CheckedCopy;
   lateCopy: CheckedCopy;
   verdict: PairVerdict;
-  // Both copies are visible, so reports count the purchase twice.
+  // Reports count both copies.
   countedTwice: boolean;
 };
 
@@ -69,6 +81,8 @@ export type DuplicateCheckConnection = {
   error: string | null;
   pairsFound: number;
   pairsCountedTwice: number;
+  // At least one copy is hidden. The remaining pairs are transfers, which reports leave out.
+  pairsHidden: number;
   // Null when Plaid was not asked or did not answer.
   source: PlaidSource | null;
   pairs: CheckedPair[];

@@ -23,9 +23,10 @@ const CopyDetails = ({ copy }: { copy: CheckedCopy }) => (
 );
 
 const ConnectionResult = ({ connection }: { connection: DuplicateCheckConnection }) => {
-  const { institutionName, pairsFound, pairsCountedTwice, error, pairs } = connection;
+  const { institutionName, pairsFound, pairsCountedTwice, pairsHidden, error, pairs } = connection;
   const { successToast, errorToast } = useToast();
   const authorized = countAuthorizedDates(pairs);
+  const pairsLeftOut = pairsFound - pairsCountedTwice - pairsHidden;
 
   const copyTicket = async () => {
     try {
@@ -39,7 +40,8 @@ const ConnectionResult = ({ connection }: { connection: DuplicateCheckConnection
   return (
     <div className="flex flex-col gap-2">
       <p className="font-medium">
-        {institutionName}: {pairsCountedTwice} counted twice, {pairsFound - pairsCountedTwice} already hidden
+        {institutionName}: {pairsCountedTwice} counted twice, {pairsHidden} already hidden
+        {pairsLeftOut > 0 && `, ${pairsLeftOut} left out of reports as transfers`}
       </p>
       {error && <p className="text-sm text-danger">Plaid could not be checked: {error}</p>}
       {pairs.length > 0 && (

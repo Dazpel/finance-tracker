@@ -1,3 +1,4 @@
+import type { DuplicateCheckConnection, DuplicateCheckResponse } from "@lib/plaid/duplicates/types";
 import { ItemStatus, ItemStatusResponse, SyncNowResponse, SyncNowResult } from "@lib/plaid/status/types";
 
 export async function fetchItemStatus(): Promise<ItemStatus[]> {
@@ -33,4 +34,15 @@ export async function syncNow(plaidAccountId: string): Promise<SyncNowResult> {
   }
 
   return data.result;
+}
+
+export async function fetchDuplicateCheck(): Promise<DuplicateCheckConnection[]> {
+  const response = await fetch("/api/plaid/duplicateCheck");
+  const data = (await response.json().catch(() => null)) as DuplicateCheckResponse | null;
+
+  if (!data?.success) {
+    throw new Error(data?.error ?? `Duplicate check failed (${response.status})`);
+  }
+
+  return data.connections;
 }

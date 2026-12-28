@@ -1,13 +1,12 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
-import { SpeedInsights } from "@vercel/speed-insights/next";
-import { Analytics } from "@vercel/analytics/next";
 import { Roboto_Flex } from "next/font/google";
 import { Providers } from "./providers";
 import { getAuthorizedSessionUser } from "@lib/auth/getAuthorizedSessionUser";
 import { getWebSession } from "@lib/auth/getWebSession";
 import Unauthorized from "@components/Unauthorized/Unauthorized";
 import PageLoader from "@components/PageLoader/PageLoader";
+import VercelInsights from "@components/VercelInsights/VercelInsights";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -59,8 +58,7 @@ export default function RootLayout({
         <Suspense fallback={<PageLoader />}>
           <AuthGate>{children}</AuthGate>
         </Suspense>
-        <SpeedInsights />
-        <Analytics />
+        <VercelInsights />
       </body>
     </html>
   );

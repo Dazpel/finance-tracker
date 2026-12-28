@@ -187,6 +187,19 @@ describe('getEffectiveSpending', () => {
     expect(await transactionsFor()).toMatchObject([{ id: 'frozen-2', amount: 2 }]);
   });
 
+  it('counts a charge once when merging reports left it in an approved report and in the synced rows', async () => {
+    // Merging November and December moves December's frozen rows into November's
+    // report and deletes December's report, but December's synced rows stay.
+    fake.reset({
+      report: [approved('auto', 11)],
+      transaction: [frozen(1, 'auto'), frozen(2, 'auto', { transaction_id: 'tx-1', date: '2025-12-05' })],
+      syncedTransaction: [live(1, { date: '2025-12-05' }), live(2, { date: '2025-12-06' })],
+    });
+
+    expect(await idsFor({ startDate: '2025-11-01', endDate: '2025-12-31' })).toEqual(['row-2', 'frozen-2', 'frozen-1']);
+    expect(await idsFor({ startDate: '2025-12-01', endDate: '2025-12-31' })).toEqual(['row-2', 'row-1']);
+  });
+
   it('cuts every source to a range that starts and ends mid-month, inclusive', async () => {
     fake.reset({
       report: [approved('auto', 10), handMade('manual', '2026-01-02')],
@@ -331,6 +344,7 @@ describe('getEffectiveSpending', () => {
       ['a draft report with expenses', { status: 'DRAFT', ...WITH_TOTALS }],
       ['a pending report with expenses', WITH_TOTALS],
       ['a pending report with revenue only', { revenue: 500 }],
+      ['a pending report whose category totals cancel out', { groceries: 100, shopping: -100 }],
     ])('flags a month without synced rows that has %s', async (_label, report) => {
       fake.reset({ report: [reportRow(report)] });
 

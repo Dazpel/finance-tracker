@@ -1,5 +1,7 @@
 import prisma from '@lib/prisma/prismaClient';
 import { ReportStatus, ReportType, type SyncedTransaction, type Transaction } from '@generated/prisma/client';
+import { hasLostAllRows } from '@lib/reports/compareTotals';
+import { REPORT_TOTALS_SELECT } from '@lib/reports/ownedReports/constants';
 import { filterLiveRows } from './filterLive';
 import { clampToMonth, datedInMonths, monthKeyOf, monthKeyOfReport, monthKeysInRange } from './months';
 import { fromFrozenRow, fromLiveRow } from './toEffective';
@@ -19,24 +21,25 @@ const getMonthlyReports = async (userId: string, months: string[]) => {
       status: true,
       autoMaintainedAt: true,
       createdAt: true,
-      expenses: true,
-      revenue: true,
+      ...REPORT_TOTALS_SELECT,
     },
   });
 
   const approvedIdByMonth = new Map<string, string>();
-  // Months whose open auto-maintained report stores totals other than zero.
+  // Months whose open auto-maintained report stores a total other than zero, in
+  // any category: the app's own test for a report that lost its rows.
   const openMonthsWithTotals = new Set<string>();
   const handMade: HandMadeReport[] = [];
-  for (const { id, month, year, status, autoMaintainedAt, createdAt, expenses, revenue } of reports) {
-    const isApproved = status === ReportStatus.APPROVED;
+  for (const report of reports) {
+    const { id, month, year, autoMaintainedAt, createdAt } = report;
+    const isApproved = report.status === ReportStatus.APPROVED;
     if (!autoMaintainedAt) {
       if (isApproved) handMade.push({ id, createdAt });
     } else if (month != null && year != null) {
       const key = monthKeyOfReport({ month, year });
       if (!months.includes(key)) continue;
       if (isApproved) approvedIdByMonth.set(key, id);
-      else if (expenses !== 0 || revenue !== 0) openMonthsWithTotals.add(key);
+      else if (hasLostAllRows(report, 0)) openMonthsWithTotals.add(key);
     }
   }
   return { approvedIdByMonth, openMonthsWithTotals, handMade };
@@ -143,7 +146,13 @@ export const getEffectiveSpending = async (userId: string, range: DateRange): Pr
     syncedMonths.has(month) ? handMadeMonths.has(month) : openMonthsWithTotals.has(month)
   );
 
-  const liveTransactions = await toLiveTransactions(userId, syncedRows);
+  // Merging two approved reports moves one month's frozen rows into the other
+  // report and deletes its own, so that month goes back to its synced rows: a
+  // charge already counted in an approved report is not counted again from them.
+  const approvedTransactionIds = new Set(approvedRows.map((row) => row.transaction_id));
+  const liveTransactions = (await toLiveTransactions(userId, syncedRows)).filter(
+    ({ transactionId }) => !approvedTransactionIds.has(transactionId)
+  );
   // Synced months are left out before removing copies: a copy there must not replace one that counts.
   const unsyncedRows = handMadeRows.filter((row) => !syncedMonths.has(monthKeyOf(row.date)));
   const countedHandMadeRows = keepNewestCopies(unsyncedRows, handMade);

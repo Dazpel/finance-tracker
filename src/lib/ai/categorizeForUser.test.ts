@@ -45,8 +45,10 @@ vi.mock('@lib/prisma/prismaClient', () => ({
 
 import { categorizeForUser } from './categorizeForUser';
 
-const assignAll = (inputs: { id: string }[]) =>
-  new Map(inputs.map(({ id }) => [id, { category: 'Shopping', source: 'ai' }]));
+const assignAll = (inputs: { id: string }[]) => ({
+  assignments: new Map(inputs.map(({ id }) => [id, { category: 'Shopping', source: 'ai' }])),
+  modelFailure: null,
+});
 
 describe('categorizeForUser', () => {
   beforeEach(() => {
@@ -83,10 +85,34 @@ describe('categorizeForUser', () => {
     expect(rows.get('a')).toMatchObject({ userCategoryOverride: 'Shopping', categorySource: 'ai' });
   });
 
-  it('still counts a rejected model batch as failed', async () => {
+  it('saves lookup and signal rows when the model fails, and leaves the rest pending', async () => {
     vi.spyOn(console, 'error').mockImplementationOnce(() => {});
-    categorizeBatch.mockRejectedValue(new Error('model down'));
+    categorizeBatch.mockResolvedValue({
+      assignments: new Map([['a', { category: 'Car', source: 'signal' }]]),
+      modelFailure: { ids: ['b'], error: new Error('model down') },
+    });
 
-    expect(await categorizeForUser('user-1')).toMatchObject({ updated: 0, failed: 2 });
+    expect(await categorizeForUser('user-1')).toMatchObject({
+      updated: 1,
+      failed: 1,
+      bySource: { signal: 1, ai: 0, fallback: 0 },
+    });
+    expect(rows.get('a')).toMatchObject({ userCategoryOverride: 'Car', categorySource: 'signal' });
+    expect(rows.get('b')).toMatchObject({ userCategoryOverride: null, categorySource: null });
+  });
+
+  it('defaults to Others only the rows a successful response skipped', async () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    categorizeBatch.mockResolvedValue({
+      assignments: new Map([['a', { category: 'Shopping', source: 'ai' }]]),
+      modelFailure: null,
+    });
+
+    expect(await categorizeForUser('user-1')).toMatchObject({
+      updated: 2,
+      failed: 0,
+      bySource: { ai: 1, fallback: 1 },
+    });
+    expect(rows.get('b')).toMatchObject({ userCategoryOverride: 'Others', categorySource: 'ai' });
   });
 });

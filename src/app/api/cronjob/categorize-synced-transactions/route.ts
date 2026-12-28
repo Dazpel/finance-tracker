@@ -94,9 +94,14 @@ export async function POST(request: Request) {
         `bySource lookup=${bySource.lookup} signal=${bySource.signal} ai=${bySource.ai} fallback=${bySource.fallback}`
     );
 
+    // Rows failed and the model resolved none: it is down or retired. Lookup and signal
+    // rows still go through then, so `processed` alone would hide it. A non-200 turns the
+    // GitHub run red. Its curl first retries a 500 twice; saved rows are not redone.
+    const modelIsFailing = totalFailed > 0 && bySource.ai + bySource.fallback === 0;
+
     return NextResponse.json(
       { processed: totalUpdated, failed: totalFailed, users: usersTouched, bySource },
-      { status: 200 }
+      { status: modelIsFailing ? 500 : 200 }
     );
   } catch (error) {
     console.error(error);

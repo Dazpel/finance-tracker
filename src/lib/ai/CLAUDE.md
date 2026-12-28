@@ -13,7 +13,9 @@ Prefer resolving without a model call; only fall through to `ai` for genuine amb
 
 ## Conventions
 
-- **Determinism:** `temperature` stays `0` and `CATEGORIZE_SEED` is fixed to reduce run-to-run drift. Do not add a second stochastic axis (e.g. `topP`) without a reason.
+- **Model:** `CATEGORIZE_MODEL` in `constants.ts`. OpenAI retires models on a published date and every call fails after it; check the [deprecations page](https://developers.openai.com/api/docs/deprecations) when touching this.
+- **Determinism:** `temperature` stays `0` to reduce run-to-run drift. It needs `reasoningEffort: "none"`; at any other effort the SDK drops it. There is no `seed`: the Responses API does not take one. Do not add a second stochastic axis (e.g. `topP`) without a reason.
+- **Model failure:** `categorizeBatch` does not throw; it returns the lookup/signal rows plus `modelFailure`. Failed rows stay pending. Only ids skipped in a successful response default to `Others`.
 - **Amount sign (Plaid convention):** expenses are POSITIVE, revenue/deposits NEGATIVE (money in ⇔ `amount < 0`).
 - Keep `types.ts` / `constants.ts` / functions / schemas in separate files (project-wide separation-of-concerns rule).
 
@@ -21,6 +23,8 @@ Prefer resolving without a model call; only fall through to `ai` for genuine amb
 
 - `categorize.signal.test.ts` — signal-tier resolution.
 - `categorize.batch.test.ts` — batch behavior.
+- `categorize.model.test.ts` — the request sent to OpenAI and model failures (stubbed `fetch`).
+- `categorizeForUser.test.ts` — what is saved, failed or left pending.
 - `exampleSelection.test.ts` — example selection for the model prompt.
 - `correction-lookup/{buildCorrectionMap,keys}.test.ts` — lookup map + key building.
 

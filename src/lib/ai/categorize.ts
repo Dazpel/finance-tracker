@@ -1,9 +1,10 @@
-import { openai } from "@ai-sdk/openai";
+import { openai, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { CANONICAL_CATEGORIES, type CanonicalCategory } from "@lib/categories";
 import { makeCorrectionKey, type CorrectionMap } from "./correction-lookup";
 import { GENERIC_MERCHANT } from "./correction-lookup/constants";
+import { CATEGORIZE_MODEL } from "./constants";
 
 // Provenance of a resolved category, surfaced so callers can persist it.
 export type CategorizeSource = "lookup" | "signal" | "ai";
@@ -12,9 +13,12 @@ export type CategorizeResult = {
   source: CategorizeSource;
 };
 
-// Fixed seed reduces run-to-run drift on the genuine ambiguous tail. temperature
-// stays 0 and topP is left unset (a second stochastic axis would add variance).
-const CATEGORIZE_SEED = 7;
+export type CategorizeBatchResult = {
+  assignments: Map<string, CategorizeResult>;
+  // Set when the model call failed: the ids it was asked about and why. An id that is
+  // in neither field was skipped by the model in a successful response.
+  modelFailure: { ids: string[]; error: unknown } | null;
+};
 
 export type CategorizeInput = {
   id: string;
@@ -323,8 +327,8 @@ export async function categorizeBatch(
   transactions: CategorizeInput[],
   examples: CategorizeExample[],
   correctionMap?: CorrectionMap,
-): Promise<Map<string, CategorizeResult>> {
-  if (transactions.length === 0) return new Map();
+): Promise<CategorizeBatchResult> {
+  if (transactions.length === 0) return { assignments: new Map(), modelFailure: null };
 
   // Precedence: user-correction lookup (deterministic ground truth) → strong
   // signal (deterministic rule) → LLM. Only residual reaches the model.
@@ -346,7 +350,7 @@ export async function categorizeBatch(
     residual.push(t);
   }
 
-  if (residual.length === 0) return out;
+  if (residual.length === 0) return { assignments: out, modelFailure: null };
 
   const system = SYSTEM_PROMPT;
 
@@ -358,14 +362,24 @@ export async function categorizeBatch(
     residual.map(formatTarget).join("\n"),
   ].join("\n");
 
-  const { output } = await generateText({
-    model: openai("gpt-4.1-nano"),
-    output: Output.object({ schema: ResultSchema }),
-    temperature: 0,
-    seed: CATEGORIZE_SEED,
-    system,
-    prompt,
-  });
+  let output: z.infer<typeof ResultSchema>;
+  try {
+    ({ output } = await generateText({
+      model: openai(CATEGORIZE_MODEL),
+      output: Output.object({ schema: ResultSchema }),
+      // temperature 0 reduces run-to-run drift; topP is left unset (a second stochastic
+      // axis would add variance). The model only takes a temperature with reasoning off.
+      temperature: 0,
+      providerOptions: {
+        openai: { reasoningEffort: "none" } satisfies OpenAILanguageModelResponsesOptions,
+      },
+      system,
+      prompt,
+    }));
+  } catch (error) {
+    // Keep what lookup and signal already resolved; only the residual failed.
+    return { assignments: out, modelFailure: { ids: residual.map((t) => t.id), error } };
+  }
 
   const inputIds = new Set(residual.map((t) => t.id));
   for (const r of output.results) {
@@ -379,5 +393,5 @@ export async function categorizeBatch(
     }
     out.set(r.id, { category: r.category, source: "ai" });
   }
-  return out;
+  return { assignments: out, modelFailure: null };
 }

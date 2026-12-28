@@ -5,7 +5,7 @@ import { categorizeBatch } from "./categorize";
 describe("categorizeBatch precedence (no LLM)", () => {
   it("correction map wins, tagged 'lookup'", async () => {
     const map = new Map([["stripe|in", "Revenue" as const]]);
-    const out = await categorizeBatch(
+    const { assignments: out } = await categorizeBatch(
       [
         {
           id: "1",
@@ -22,7 +22,7 @@ describe("categorizeBatch precedence (no LLM)", () => {
   });
 
   it("falls back to deterministic signal, tagged 'signal'", async () => {
-    const out = await categorizeBatch(
+    const { assignments: out } = await categorizeBatch(
       [
         {
           id: "2",
@@ -40,7 +40,7 @@ describe("categorizeBatch precedence (no LLM)", () => {
 
   it("refund from a corrected merchant reuses the outflow correction", async () => {
     const map = new Map([["local bike shop|out", "Shopping" as const]]);
-    const out = await categorizeBatch(
+    const { assignments: out } = await categorizeBatch(
       [
         {
           id: "3",
@@ -58,7 +58,7 @@ describe("categorizeBatch precedence (no LLM)", () => {
 
   it("a non-refund inflow does not borrow the outflow correction", async () => {
     const map = new Map([["acme|out", "Shopping" as const]]);
-    const out = await categorizeBatch(
+    const { assignments: out } = await categorizeBatch(
       [
         {
           id: "4",

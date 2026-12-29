@@ -148,13 +148,16 @@ export const getEffectiveSpending = async (userId: string, range: DateRange): Pr
 
   // Merging two approved reports moves one month's frozen rows into the other
   // report and deletes its own, so that month goes back to its synced rows: a
-  // charge already counted in an approved report is not counted again from them.
+  // charge already counted in an approved report is not counted again from them,
+  // nor from a hand-made report.
   const approvedTransactionIds = new Set(approvedRows.map((row) => row.transaction_id));
   const liveTransactions = (await toLiveTransactions(userId, syncedRows)).filter(
     ({ transactionId }) => !approvedTransactionIds.has(transactionId)
   );
   // Synced months are left out before removing copies: a copy there must not replace one that counts.
-  const unsyncedRows = handMadeRows.filter((row) => !syncedMonths.has(monthKeyOf(row.date)));
+  const unsyncedRows = handMadeRows.filter(
+    (row) => !syncedMonths.has(monthKeyOf(row.date)) && !approvedTransactionIds.has(row.transaction_id)
+  );
   const countedHandMadeRows = keepNewestCopies(unsyncedRows, handMade);
 
   const transactions = [...approvedRows, ...countedHandMadeRows]

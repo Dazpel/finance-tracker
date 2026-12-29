@@ -200,6 +200,19 @@ describe('getEffectiveSpending', () => {
     expect(await idsFor({ startDate: '2025-12-01', endDate: '2025-12-31' })).toEqual(['row-2', 'row-1']);
   });
 
+  it('counts a charge once when it sits in an approved report and in a hand-made report', async () => {
+    fake.reset({
+      report: [approved('auto', 11), handMade('manual', '2025-12-20')],
+      transaction: [
+        frozen(1, 'auto', { transaction_id: 'shared', date: '2025-12-05' }),
+        frozen(2, 'manual', { transaction_id: 'shared', date: '2025-12-05' }),
+        frozen(3, 'manual', { date: '2025-12-06' }),
+      ],
+    });
+
+    expect(await idsFor({ startDate: '2025-11-01', endDate: '2025-12-31' })).toEqual(['frozen-3', 'frozen-1']);
+  });
+
   it('cuts every source to a range that starts and ends mid-month, inclusive', async () => {
     fake.reset({
       report: [approved('auto', 10), handMade('manual', '2026-01-02')],

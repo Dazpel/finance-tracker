@@ -34,11 +34,13 @@ export const config = {
     // Exclude cronjobs, webhooks, and mobile-bearer-auth endpoints from NextAuth.
     // Mobile endpoints verify Supabase JWT bearer tokens themselves via
     // `requireMobileUser` — they have no NextAuth session cookie.
+    // The MCP endpoint verifies its own OAuth bearer tokens, and assistants read the
+    // OAuth metadata under /.well-known before they have signed in.
     // Static assets and optimized images are public. Each exclusion ends at a path
     // boundary, so lookalikes such as /api/mobilex still go through the proxy.
     {
       source:
-        "/((?!(?:api/cronjob|api/webhooks|api/mobile|api/push-tokens|_next/static|_next/image)(?:/|$)|favicon\\.ico$).*)",
+        "/((?!(?:api/cronjob|api/webhooks|api/mobile|api/push-tokens|api/mcp|\\.well-known|_next/static|_next/image)(?:/|$)|favicon\\.ico$).*)",
     },
   ],
 };

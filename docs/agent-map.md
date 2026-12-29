@@ -17,6 +17,13 @@ Task → file routing for MoneyEye. Find the closest existing pattern before inv
 ### Add or change a web API route
 - `src/app/api/<area>/route.ts` (e.g. `auth/`, `plaid/`, `reports/`, `notes/`, `cronjob/`, `push-tokens/`).
 
+### Add or change an MCP tool (AI assistants)
+- `src/lib/mcp/tools/` — one file per tool, registered in `src/lib/mcp/registerTools.ts` and wrapped by `withToolLogging`.
+- Tools are read-only, take the user id only from the token, and never call Plaid.
+- Spending data: the shared read layer in `src/lib/spending/`.
+- Route: `src/app/api/mcp/route.ts`. Token verification: `src/lib/auth/requireMcpUser.ts`.
+- Sign-in: consent page `src/app/connect/`, metadata route `src/app/.well-known/oauth-protected-resource/route.ts`.
+
 ### Change the database schema
 - `prisma/schema.prisma` + a migration (`npx prisma migrate dev`).
 - `prisma/seed.ts` if seed data is affected. See `prisma/CLAUDE.md`.

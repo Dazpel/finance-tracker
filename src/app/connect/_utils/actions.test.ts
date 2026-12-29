@@ -17,7 +17,6 @@ import {
   NOT_AUTHORIZED_MESSAGE,
   START_FROM_ASSISTANT_MESSAGE,
   WORKOS_TIMEOUT_MS,
-  getConfirmMessage,
 } from './constants';
 
 const { completeConnect } = actions;
@@ -157,14 +156,5 @@ describe('completeConnect', () => {
     await expect(completeConnect(AUTH_ID, EMAIL)).resolves.toEqual({ error: COMPLETE_FAILED_MESSAGE });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(logged.mock.calls).toEqual([['WORKOS_API_KEY is not set']]);
-  });
-});
-
-describe('getConfirmMessage', () => {
-  it('names the account and warns about unrequested connections', () => {
-    expect(getConfirmMessage(EMAIL)).toBe(
-      'Connect an AI assistant to MoneyEye as a@b.c. It will be able to read your transactions, reports and budgets. ' +
-        'Signing out of MoneyEye does not disconnect it. Only continue if you started this from your AI assistant.'
-    );
   });
 });

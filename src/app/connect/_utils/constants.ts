@@ -11,6 +11,8 @@ export const ACCOUNT_CHANGED_MESSAGE = 'Your account changed. Reload this page a
 export const COMPLETE_FAILED_MESSAGE =
   'Could not complete the connection. Please start again from your assistant.';
 
-export const getConfirmMessage = (email: string) =>
-  `Connect an AI assistant to MoneyEye as ${email}. It will be able to read your transactions, reports and budgets. ` +
-  'Signing out of MoneyEye does not disconnect it. Only continue if you started this from your AI assistant.';
+export const CONNECT_TITLE = 'Connect an AI assistant';
+export const CONNECT_SUBTITLE = 'An AI assistant is asking to view your MoneyEye data.';
+export const READ_ONLY_NOTE = 'It cannot move money, or edit or delete anything.';
+export const STAYS_CONNECTED_NOTE = 'Signing out of MoneyEye does not disconnect it.';
+export const ONLY_IF_STARTED_NOTE = 'Only continue if you started this from your AI assistant.';

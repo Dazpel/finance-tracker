@@ -5,6 +5,7 @@ import {
   mapDefaultCategoryToCustomCategory,
 } from "utils/functions";
 import { flipExpiredDraftsForUser } from "./flipExpiredDrafts";
+import { lockReport } from "./lockReport";
 import { normalizeCategory } from "./normalizeCategory";
 import { recomputePendingReportsForUser } from "./recomputePendingReports";
 import { isTransfer } from "./transfers/isTransfer";
@@ -195,13 +196,96 @@ const defaultReportName = (target: DraftMonth) => {
   return `${monthName} ${target.year}`;
 };
 
-// The status guard matters: the report may have been flipped or approved since it
-// was read, and must then be left alone.
-const updateDraftTotals = (id: string, userId: string, totals: Totals, now: Date) =>
-  prisma.report.updateMany({
-    where: { id, userId, status: ReportStatus.DRAFT },
-    data: { ...totals, autoMaintainedAt: now },
+// Reads the rows under the report lock, so a slower run cannot overwrite the totals
+// of a newer edit. The status check matters: the report may have been flipped or
+// approved since it was read, and must then be left alone.
+const refreshDraftTotals = (id: string, userId: string, target: DraftMonth, now: Date): Promise<void> =>
+  prisma.$transaction(async (tx) => {
+    const locked = await lockReport(tx, { id, userId, statuses: [ReportStatus.DRAFT] });
+    if (!locked) return;
+
+    const rows = await tx.syncedTransaction.findMany({ where: { userId, date: monthDateRange(target) } });
+    await tx.report.updateMany({
+      where: { id, userId, status: ReportStatus.DRAFT },
+      data: { ...computeReportTotals(rows), autoMaintainedAt: now },
+    });
   });
+
+const upsertDraftMonth = async (userId: string, target: DraftMonth, now: Date): Promise<void> => {
+  // Partial unique index (WHERE "autoMaintainedAt" IS NOT NULL) scopes uniqueness
+  // to auto-drafts only, so findFirst + autoMaintainedAt filter is the correct lookup.
+  // Legacy/manual reports for the same month are intentionally invisible here.
+  const existing = await prisma.report.findFirst({
+    where: {
+      userId,
+      year: target.year,
+      month: target.month,
+      reportType: ReportType.MONTHLY,
+      autoMaintainedAt: { not: null },
+    },
+  });
+
+  if (existing?.status === ReportStatus.APPROVED) return;
+  if (existing?.status === ReportStatus.PENDING_APPROVAL) return;
+
+  if (isGraceExpired(target, now)) {
+    if (existing?.status === ReportStatus.DRAFT) {
+      await prisma.report.update({
+        where: { id: existing.id },
+        data: { status: ReportStatus.PENDING_APPROVAL },
+      });
+    }
+    return;
+  }
+
+  if (existing) {
+    await refreshDraftTotals(existing.id, userId, target, now);
+  } else {
+    const transactions = await prisma.syncedTransaction.findMany({
+      where: { userId, date: monthDateRange(target) },
+    });
+    const totals = computeReportTotals(transactions);
+
+    try {
+      await prisma.report.create({
+        data: {
+          userId,
+          reportName: defaultReportName(target),
+          reportType: ReportType.MONTHLY,
+          status: ReportStatus.DRAFT,
+          month: target.month,
+          year: target.year,
+          autoMaintainedAt: now,
+          ...totals,
+        },
+      });
+    } catch (e) {
+      // Concurrent sync for the same user (e.g. multiple Plaid accounts)
+      // can race past findFirst and both call create, hitting the partial
+      // unique index on (userId, year, month, reportType). Recover by
+      // re-fetching the row the other call created and updating it.
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === "P2002"
+      ) {
+        const raced = await prisma.report.findFirst({
+          where: {
+            userId,
+            year: target.year,
+            month: target.month,
+            reportType: ReportType.MONTHLY,
+            autoMaintainedAt: { not: null },
+          },
+        });
+        if (raced) {
+          await refreshDraftTotals(raced.id, userId, target, now);
+          return;
+        }
+      }
+      throw e;
+    }
+  }
+};
 
 // Idempotent. Called after every Plaid sync that changed something, after AI
 // categorization, and after mobile edits.
@@ -218,82 +302,16 @@ export async function upsertCurrentMonthDraftReport(
   await recomputePendingReportsForUser(userId);
 
   const months = getEligibleDraftMonths(now);
+  const failures: unknown[] = [];
 
   for (const target of months) {
-    // Partial unique index (WHERE "autoMaintainedAt" IS NOT NULL) scopes uniqueness
-    // to auto-drafts only, so findFirst + autoMaintainedAt filter is the correct lookup.
-    // Legacy/manual reports for the same month are intentionally invisible here.
-    const existing = await prisma.report.findFirst({
-      where: {
-        userId,
-        year: target.year,
-        month: target.month,
-        reportType: ReportType.MONTHLY,
-        autoMaintainedAt: { not: null },
-      },
-    });
-
-    if (existing?.status === ReportStatus.APPROVED) continue;
-    if (existing?.status === ReportStatus.PENDING_APPROVAL) continue;
-
-    if (isGraceExpired(target, now)) {
-      if (existing?.status === ReportStatus.DRAFT) {
-        await prisma.report.update({
-          where: { id: existing.id },
-          data: { status: ReportStatus.PENDING_APPROVAL },
-        });
-      }
-      continue;
-    }
-
-    const range = monthDateRange(target);
-    const transactions = await prisma.syncedTransaction.findMany({
-      where: { userId, date: range },
-    });
-
-    const totals = computeReportTotals(transactions);
-
-    if (existing) {
-      await updateDraftTotals(existing.id, userId, totals, now);
-    } else {
-      try {
-        await prisma.report.create({
-          data: {
-            userId,
-            reportName: defaultReportName(target),
-            reportType: ReportType.MONTHLY,
-            status: ReportStatus.DRAFT,
-            month: target.month,
-            year: target.year,
-            autoMaintainedAt: now,
-            ...totals,
-          },
-        });
-      } catch (e) {
-        // Concurrent sync for the same user (e.g. multiple Plaid accounts)
-        // can race past findFirst and both call create, hitting the partial
-        // unique index on (userId, year, month, reportType). Recover by
-        // re-fetching the row the other call created and updating it.
-        if (
-          e instanceof Prisma.PrismaClientKnownRequestError &&
-          e.code === "P2002"
-        ) {
-          const raced = await prisma.report.findFirst({
-            where: {
-              userId,
-              year: target.year,
-              month: target.month,
-              reportType: ReportType.MONTHLY,
-              autoMaintainedAt: { not: null },
-            },
-          });
-          if (raced) {
-            await updateDraftTotals(raced.id, userId, totals, now);
-            continue;
-          }
-        }
-        throw e;
-      }
+    try {
+      await upsertDraftMonth(userId, target, now);
+    } catch (e) {
+      // One month must not stop the other. Thrown below, so callers still see it.
+      failures.push(e);
     }
   }
+
+  if (failures.length > 0) throw failures[0];
 }

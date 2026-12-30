@@ -116,8 +116,11 @@ describe('pending months follow their live rows', () => {
       report: [reportRow({ total: 99 }), reportRow({ id: 'current', status: 'DRAFT', month: 12 })],
       syncedTransaction: [syncedRow(1), syncedRow(2, { date: '2025-12-05' })],
     });
+    // Pending months come first, so only that one fails; the draft uses a transaction too.
+    let transactions = 0;
     fake.onBeforeTransaction(() => {
-      throw new Error('timeout');
+      transactions += 1;
+      if (transactions === 1) throw new Error('timeout');
     });
 
     await run();

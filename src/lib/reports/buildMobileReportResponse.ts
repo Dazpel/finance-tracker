@@ -17,6 +17,8 @@ export type MobileReportResponse = {
   report: SerializedReport;
   thresholds: ExpenseThreshold;
   monthLabel: string;
+  // Transactions whose category is still a guess; 0 when the report has no review queue.
+  unreviewedCount: number;
 };
 
 function buildMonthLabel(report: Report): string {
@@ -32,7 +34,8 @@ function buildMonthLabel(report: Report): string {
 
 export function buildMobileReportResponse(
   report: Report,
-  thresholds: ExpenseThreshold
+  thresholds: ExpenseThreshold,
+  unreviewedCount: number
 ): MobileReportResponse {
   const serializedReport: SerializedReport = {
     ...report,
@@ -47,5 +50,6 @@ export function buildMobileReportResponse(
     report: serializedReport,
     thresholds,
     monthLabel: buildMonthLabel(report),
+    unreviewedCount,
   };
 }

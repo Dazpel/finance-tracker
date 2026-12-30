@@ -1,5 +1,6 @@
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
+import { countUnreviewed } from "@lib/reports/review/countUnreviewed";
 
 export async function GET(request: Request) {
   const auth = await requireMobileUser(request);
@@ -32,9 +33,11 @@ export async function GET(request: Request) {
       }),
     ]);
 
+    const unreviewedCount = report ? await countUnreviewed(report) : 0;
+
     return Response.json({
       success: true,
-      response: { report, thresholds, monthLabel },
+      response: { report, thresholds, monthLabel, unreviewedCount },
     });
   } catch (error) {
     console.error("[/api/mobile/current-month-report]", error);

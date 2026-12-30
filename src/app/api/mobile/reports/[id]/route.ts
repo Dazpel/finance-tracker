@@ -1,6 +1,7 @@
 import prisma from "@lib/prisma/prismaClient";
 import { requireMobileUser } from "@lib/auth/requireMobileUser";
 import { buildMobileReportResponse } from "@lib/reports/buildMobileReportResponse";
+import { countUnreviewed } from "@lib/reports/review/countUnreviewed";
 import { isUuid } from "@lib/validation/uuidSchemas";
 
 export async function GET(
@@ -38,9 +39,11 @@ export async function GET(
       );
     }
 
+    const unreviewedCount = await countUnreviewed(report);
+
     return Response.json({
       success: true,
-      response: buildMobileReportResponse(report, thresholds),
+      response: buildMobileReportResponse(report, thresholds, unreviewedCount),
     });
   } catch (error) {
     console.error("[/api/mobile/reports/[id]]", error);

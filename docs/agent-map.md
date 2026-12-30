@@ -37,6 +37,11 @@ Task → file routing for MoneyEye. Find the closest existing pattern before inv
 ### Change reports logic
 - `src/lib/reports/` and the relevant tables/pages (`ReportsTable/`, `src/app/reports/`).
 
+### Change the review queue
+- `src/lib/reports/review/` — which categories still need a check, grouping, counting and saving an answer.
+- Route: `src/app/api/mobile/reports/[id]/review/`. It refreshes the totals after a changed category.
+- `unreviewedCount` is also in the mobile report detail, by-month and current-month responses.
+
 ### Change Plaid integration
 - `src/lib/plaid/` and `src/app/api/plaid/`.
 - Transaction details: `src/lib/plaid/details/` (mapping, sync writes, refill, cleanup). The mobile route `src/app/api/mobile/transactions/details/` reads the `PlaidTransactionDetail` table.

@@ -5,6 +5,7 @@ import {
   mapDefaultCategoryToCustomCategory,
 } from "utils/functions";
 import { flipExpiredDraftsForUser } from "./flipExpiredDrafts";
+import { lockReport } from "./lockReport";
 import { normalizeCategory } from "./normalizeCategory";
 import { recomputePendingReportsForUser } from "./recomputePendingReports";
 import { isTransfer } from "./transfers/isTransfer";
@@ -195,12 +196,19 @@ const defaultReportName = (target: DraftMonth) => {
   return `${monthName} ${target.year}`;
 };
 
-// The status guard matters: the report may have been flipped or approved since it
-// was read, and must then be left alone.
-const updateDraftTotals = (id: string, userId: string, totals: Totals, now: Date) =>
-  prisma.report.updateMany({
-    where: { id, userId, status: ReportStatus.DRAFT },
-    data: { ...totals, autoMaintainedAt: now },
+// Reads the rows under the report lock, so a slower run cannot overwrite the totals
+// of a newer edit. The status check matters: the report may have been flipped or
+// approved since it was read, and must then be left alone.
+const refreshDraftTotals = (id: string, userId: string, target: DraftMonth, now: Date): Promise<void> =>
+  prisma.$transaction(async (tx) => {
+    const locked = await lockReport(tx, { id, userId, statuses: [ReportStatus.DRAFT] });
+    if (!locked) return;
+
+    const rows = await tx.syncedTransaction.findMany({ where: { userId, date: monthDateRange(target) } });
+    await tx.report.updateMany({
+      where: { id, userId, status: ReportStatus.DRAFT },
+      data: { ...computeReportTotals(rows), autoMaintainedAt: now },
+    });
   });
 
 // Idempotent. Called after every Plaid sync that changed something, after AI
@@ -218,6 +226,7 @@ export async function upsertCurrentMonthDraftReport(
   await recomputePendingReportsForUser(userId);
 
   const months = getEligibleDraftMonths(now);
+  const failures: unknown[] = [];
 
   for (const target of months) {
     // Partial unique index (WHERE "autoMaintainedAt" IS NOT NULL) scopes uniqueness
@@ -246,16 +255,19 @@ export async function upsertCurrentMonthDraftReport(
       continue;
     }
 
-    const range = monthDateRange(target);
-    const transactions = await prisma.syncedTransaction.findMany({
-      where: { userId, date: range },
-    });
-
-    const totals = computeReportTotals(transactions);
-
     if (existing) {
-      await updateDraftTotals(existing.id, userId, totals, now);
+      try {
+        await refreshDraftTotals(existing.id, userId, target, now);
+      } catch (e) {
+        // One month must not stop the other. Thrown below, so callers still see it.
+        failures.push(e);
+      }
     } else {
+      const transactions = await prisma.syncedTransaction.findMany({
+        where: { userId, date: monthDateRange(target) },
+      });
+      const totals = computeReportTotals(transactions);
+
       try {
         await prisma.report.create({
           data: {
@@ -288,7 +300,7 @@ export async function upsertCurrentMonthDraftReport(
             },
           });
           if (raced) {
-            await updateDraftTotals(raced.id, userId, totals, now);
+            await refreshDraftTotals(raced.id, userId, target, now);
             continue;
           }
         }
@@ -296,4 +308,6 @@ export async function upsertCurrentMonthDraftReport(
       }
     }
   }
+
+  if (failures.length > 0) throw failures[0];
 }

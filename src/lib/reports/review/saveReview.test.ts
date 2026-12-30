@@ -82,6 +82,26 @@ describe('saveReview', () => {
     expect(synced(1)).toEqual(amazon(1, { pending: true }));
   });
 
+  // The AI categorizer and correction spreading can write rows without the report lock.
+  it.each([
+    ['the AI', { userCategoryOverride: null, categorySource: null }, 'ai'],
+    ['a spread correction', {}, 'lookup'],
+  ])('skips a row that %s gave another category after it was read', async (_label, before, categorySource) => {
+    Object.assign(synced(1)!, before);
+    const change = { userCategoryOverride: 'Groceries', categorySource };
+    const { syncedTransaction } = prismaModule.default;
+    const findMany = syncedTransaction.findMany;
+    vi.spyOn(syncedTransaction, 'findMany').mockImplementationOnce(((args: Parameters<typeof findMany>[0]) =>
+      findMany(args).then((rows) => {
+        Object.assign(synced(1)!, change);
+        return rows;
+      })) as typeof findMany);
+
+    expect(await save({ ids: ['row-1', 'row-2'] })).toEqual({ ok: true, updated: 1, skipped: 1 });
+    expect(synced(1)).toMatchObject(change);
+    expect(synced(2)).toMatchObject({ userCategoryOverride: 'Shopping', categorySource: 'user' });
+  });
+
   it('counts duplicate ids once', async () => {
     expect(await save({ ids: ['row-1', 'row-1', 'nope', 'nope'] })).toEqual({ ok: true, updated: 1, skipped: 1 });
   });

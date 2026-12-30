@@ -27,8 +27,14 @@ export async function saveReview(params: SaveReviewParams): Promise<SaveReviewRe
       .map((row) => row.id);
     if (ids.length === 0) return { ok: true, updated: 0, skipped: requestedIds.size };
 
+    // The AI categorizer and correction spreading can write rows without the report lock,
+    // so a row can change after the read above. Such a row is skipped as well.
     const { count } = await tx.syncedTransaction.updateMany({
-      where: { id: { in: ids }, userId },
+      where: {
+        id: { in: ids },
+        userId,
+        OR: [{ userCategoryOverride: null }, { userCategoryOverride: shownCategory, categorySource: 'ai' }],
+      },
       data: { userCategoryOverride: category, categorySource: 'user' },
     });
     return { ok: true, updated: count, skipped: requestedIds.size - count };

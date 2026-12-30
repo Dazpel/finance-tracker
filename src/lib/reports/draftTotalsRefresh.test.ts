@@ -83,6 +83,20 @@ describe('draft totals', () => {
     expect(report()).toMatchObject({ id: 'previous', shopping: 10, total: -10 });
   });
 
+  it.each([
+    ['looked up', 'findFirst'],
+    ['created', 'create'],
+  ] as const)('refreshes the previous month when the current one cannot be %s', async (_label, method) => {
+    fake.reset({ report: [reportRow({ id: 'previous', status: 'DRAFT' })], syncedTransaction: [syncedRow(1)] });
+    vi.spyOn(prismaModule.default.report, method).mockImplementationOnce(() => {
+      throw new Error('timeout');
+    });
+
+    await expect(upsertCurrentMonthDraftReport(USER_ID, new Date('2025-12-03T12:00:00.000Z'))).rejects.toThrow('timeout');
+
+    expect(report()).toMatchObject({ id: 'previous', shopping: 10, total: -10 });
+  });
+
   it('refreshes the draft that another run created first, with the latest rows', async () => {
     fake.reset({ syncedTransaction: [syncedRow(1)] });
     vi.spyOn(prismaModule.default.report, 'create').mockImplementationOnce(() => {

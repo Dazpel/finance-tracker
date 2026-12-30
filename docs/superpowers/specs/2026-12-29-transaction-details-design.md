@@ -149,7 +149,8 @@ connection at a time it:
 2. pages `/transactions/get` over the date range those rows span (reusing the paging in
    `src/lib/plaid/duplicates/fetchPlaidTransactions.ts`);
 3. inserts a detail row for each Plaid transaction whose id is among the candidates, skipping any that
-   exist by then.
+   exist by then;
+4. deletes the user's detail rows that nothing uses, in case a transaction was deleted while Plaid answered.
 
 It writes **only** `PlaidTransactionDetail`. It never writes to `SyncedTransaction`, `Transaction` or
 `PlaidCursor`.

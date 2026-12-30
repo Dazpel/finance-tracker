@@ -3,7 +3,7 @@ import type { Transaction } from 'plaid/legacy';
 import { mapTransactionDetail } from './mapTransactionDetail';
 import { refillDetailsForAccount } from './refill';
 
-const { db, transactionsGet } = vi.hoisted(() => {
+const { db, transactionsGet, deleteUnreferencedDetails } = vi.hoisted(() => {
   const model = () => ({
     findMany: vi.fn(),
     create: vi.fn(),
@@ -22,12 +22,14 @@ const { db, transactionsGet } = vi.hoisted(() => {
       plaidTransactionDetail: model(),
     },
     transactionsGet: vi.fn(),
+    deleteUnreferencedDetails: vi.fn(),
   };
 });
 
 vi.mock('@lib/crypto/decryptSecret', () => ({ decryptSecret: (value: string) => `decrypted-${value}` }));
 vi.mock('@lib/plaid', () => ({ plaidClient: { transactionsGet } }));
 vi.mock('@lib/prisma/prismaClient', () => ({ default: db }));
+vi.mock('./cleanup', () => ({ deleteUnreferencedDetails }));
 
 const account = { id: 'card', userId: 'user-1', accessToken: 'token' };
 const row = (transaction_id: string, date = '2026-12-10') => ({ transaction_id, date });
@@ -64,6 +66,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-29T12:00:00Z') });
   vi.resetAllMocks();
   db.plaidTransactionDetail.createMany.mockImplementation(async ({ data }) => ({ count: data.length }));
+  deleteUnreferencedDetails.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -125,6 +128,7 @@ describe('refillDetailsForAccount', () => {
       filled: expect.objectContaining({ website: 2, logo: 0 }),
     });
     expect(writes()).toEqual([]);
+    expect(deleteUnreferencedDetails).not.toHaveBeenCalled();
   });
 
   it('writes one detail row per match, and nothing else', async () => {
@@ -202,6 +206,33 @@ describe('refillDetailsForAccount', () => {
       .mockRejectedValueOnce(new Error('database down'));
 
     await expect(refillDetailsForAccount(account, { dryRun: false })).rejects.toThrow('database down');
+    expect(deleteUnreferencedDetails).toHaveBeenCalledExactlyOnceWith('user-1');
+  });
+
+  it('cleans up after the last write, in case a transaction was deleted while Plaid answered', async () => {
+    const ids = Array.from({ length: 501 }, (_, i) => `s${i}`);
+    saved({ synced: ids.map((id) => row(id)) });
+    plaidReturns(...ids);
+
+    await refillDetailsForAccount(account, { dryRun: false });
+
+    expect(deleteUnreferencedDetails).toHaveBeenCalledExactlyOnceWith('user-1');
+    const lastWrite = db.plaidTransactionDetail.createMany.mock.invocationCallOrder[1];
+    expect(lastWrite).toBeLessThan(deleteUnreferencedDetails.mock.invocationCallOrder[0]);
+  });
+
+  it('still succeeds when the cleanup fails, and logs it', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    saved({ synced: [row('s1')] });
+    plaidReturns('s1');
+    deleteUnreferencedDetails.mockRejectedValue(new Error('down'));
+
+    expect((await refillDetailsForAccount(account, { dryRun: false })).written).toBe(1);
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('details cleanup failed'),
+      'user-1',
+      new Error('down')
+    );
   });
 
   it('writes nothing when Plaid fails', async () => {

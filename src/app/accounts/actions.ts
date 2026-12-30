@@ -6,6 +6,7 @@ import { decryptSecret } from '@lib/crypto/decryptSecret'
 import { encryptSecret } from '@lib/crypto/encryptSecret'
 import { getEncryptionKey } from '@lib/crypto/getEncryptionKey'
 import { accountsCacheTag } from '@lib/plaid/accountsCacheTag'
+import { deleteUnreferencedDetails } from '@lib/plaid/details/cleanup'
 import prisma from '@lib/prisma/prismaClient'
 import { getAuthorizedSessionUser } from '@lib/auth/getAuthorizedSessionUser'
 import { isUuid } from '@lib/validation/uuidSchemas'
@@ -111,6 +112,15 @@ export async function removeAccountAction(plaidAccountId: string) {
     })
 
     revalidateTag(accountsCacheTag(user.id), { expire: 0 })
+
+    await deleteUnreferencedDetails(user.id).catch((error) =>
+      console.error(
+        'removeAccountAction details cleanup failed for user=%s connection=%s:',
+        user.id,
+        plaidAccountId,
+        toLoggableError(error)
+      )
+    )
 
     return { success: true }
   } catch (error) {

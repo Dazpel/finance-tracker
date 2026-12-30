@@ -19,6 +19,8 @@ const { plaid, db } = vi.hoisted(() => ({
     },
     plaidSyncLock: { create: vi.fn(), deleteMany: vi.fn() },
     syncedTransaction: { findMany: vi.fn() },
+    transaction: { findMany: vi.fn() },
+    plaidTransactionDetail: { findMany: vi.fn() },
   },
 }));
 const user = { id: "user-1", email: "ada@example.com" };
@@ -38,6 +40,7 @@ import { POST as webLinkToken } from "@api/plaid/createLink/route";
 import { GET as duplicateCheck } from "@api/plaid/duplicateCheck/route";
 import { GET as recurring } from "@api/plaid/getRecurringTransactions/route";
 import { GET as itemStatus } from "@api/plaid/itemStatus/route";
+import { POST as refillDetails } from "@api/plaid/refillDetails/route";
 import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
 import { fetchUserTransactions, refreshUserTransactions } from "utils/serverTransactions";
 import { decryptSecret } from "./decryptSecret";
@@ -54,6 +57,7 @@ const readers: [string, PlaidMethod, () => Promise<unknown>][] = [
   ["web link token", "linkTokenCreate", () => webLinkToken(request({ updateMode: true, plaidAccountId: ID }))],
   ["web item status", "itemGet", () => itemStatus()],
   ["web duplicate check", "transactionsGet", () => duplicateCheck()],
+  ["web details refill", "transactionsGet", () => refillDetails(request({ plaidAccountId: ID, dryRun: true }))],
   ["recurring transactions", "transactionsRecurringGet", () => recurring()],
   ["transaction refresh: item", "itemGet", () => refreshUserTransactions([stored()])],
   ["transaction refresh: refresh", "transactionsRefresh", () => refreshUserTransactions([stored()])],
@@ -84,6 +88,8 @@ describe("stored Plaid tokens", () => {
       { ...purchase, transaction_id: "t1", pending_transaction_id: "p1", createdAt: new Date("2026-12-01") },
       { ...purchase, transaction_id: "t2", pending_transaction_id: null, createdAt: new Date("2026-12-15") },
     ]);
+    db.transaction.findMany.mockResolvedValue([]);
+    db.plaidTransactionDetail.findMany.mockResolvedValue([]);
     // Only what was sent matters, so every Plaid call fails, except the one that leads to
     // a second call (an item last updated long ago is then refreshed).
     Object.values(plaid).forEach((method) => method.mockRejectedValue(new Error("stop here")));

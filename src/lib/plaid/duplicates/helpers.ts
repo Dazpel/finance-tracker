@@ -84,16 +84,20 @@ export const isCountedTwice = ({ original, lateCopy }: LateCopyPair): boolean =>
 const shiftDate = (date: string, days: number) =>
   new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 
-// Pure. The dates to ask Plaid for, never past today. `pairs` must not be empty.
-export const getCheckRange = (pairs: LateCopyPair[], now: Date): { startDate: string; endDate: string } => {
-  const dates = pairs.flatMap(({ original, lateCopy }) => [original.date, lateCopy.date]).sort();
+// Pure. The dates to ask Plaid for, never past today. `dates` are YYYY-MM-DD and must not be empty.
+export const getPaddedRange = (dates: string[], now: Date): { startDate: string; endDate: string } => {
+  const sorted = [...dates].sort();
   const today = now.toISOString().slice(0, 10);
-  const paddedEnd = shiftDate(dates[dates.length - 1], DATE_PADDING_DAYS);
+  const paddedEnd = shiftDate(sorted[sorted.length - 1], DATE_PADDING_DAYS);
   return {
-    startDate: shiftDate(dates[0], -DATE_PADDING_DAYS),
+    startDate: shiftDate(sorted[0], -DATE_PADDING_DAYS),
     endDate: paddedEnd < today ? paddedEnd : today,
   };
 };
+
+// Pure. `pairs` must not be empty.
+export const getCheckRange = (pairs: LateCopyPair[], now: Date): { startDate: string; endDate: string } =>
+  getPaddedRange(pairs.flatMap(({ original, lateCopy }) => [original.date, lateCopy.date]), now);
 
 const getVerdict = (hasOriginal: boolean, hasLateCopy: boolean): PairVerdict => {
   if (hasOriginal && hasLateCopy) return 'both';

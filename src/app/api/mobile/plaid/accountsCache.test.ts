@@ -1,15 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { revalidateTag, requireMobileUser, plaidAccount, plaidClient } = vi.hoisted(() => ({
+const {
+  revalidateTag,
+  requireMobileUser,
+  plaidAccount,
+  deleteUnreferencedDetails,
+  plaidClient,
+} = vi.hoisted(() => ({
   revalidateTag: vi.fn(),
   requireMobileUser: vi.fn(),
   plaidAccount: { findUnique: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+  deleteUnreferencedDetails: vi.fn(),
   plaidClient: { itemPublicTokenExchange: vi.fn(), itemRemove: vi.fn() },
 }));
 
 vi.mock("next/cache", () => ({ revalidateTag }));
 vi.mock("@lib/auth/requireMobileUser", () => ({ requireMobileUser }));
 vi.mock("@lib/prisma/prismaClient", () => ({ default: { plaidAccount } }));
+vi.mock("@lib/plaid/details/cleanup", () => ({ deleteUnreferencedDetails }));
 vi.mock("@lib/plaid", () => ({ plaidClient }));
 
 import { DELETE as removeConnection } from "./connections/[id]/route";
@@ -27,6 +35,7 @@ describe("mobile Plaid routes invalidate the accounts cache", () => {
     plaidClient.itemPublicTokenExchange.mockResolvedValue({ data: { access_token: "t", item_id: "i" } });
     plaidClient.itemRemove.mockResolvedValue({ data: { request_id: "r" } });
     plaidAccount.upsert.mockResolvedValue({ id: "acc", institutionName: "Bank" });
+    deleteUnreferencedDetails.mockResolvedValue(undefined);
   });
 
   it("exchange clears the tag after linking", async () => {

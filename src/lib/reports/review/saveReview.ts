@@ -19,6 +19,13 @@ export async function saveReview(params: SaveReviewParams): Promise<SaveReviewRe
     const locked = await lockReport(tx, { id: reportId, userId, statuses: OPEN_REPORT_STATUSES });
     if (!locked) return { ok: false, reason: 'APPROVED' };
 
+    // Bank syncs, the AI categorizer and correction spreading can write rows without the
+    // report lock. Lock the rows too, so what is read next cannot change before the save.
+    await tx.syncedTransaction.updateMany({
+      where: { id: { in: [...requestedIds] }, userId },
+      data: { updatedAt: new Date() },
+    });
+
     const monthRows = await tx.syncedTransaction.findMany({
       where: { userId, date: monthDateRange(report) },
     });
@@ -27,14 +34,8 @@ export async function saveReview(params: SaveReviewParams): Promise<SaveReviewRe
       .map((row) => row.id);
     if (ids.length === 0) return { ok: true, updated: 0, skipped: requestedIds.size };
 
-    // The AI categorizer and correction spreading can write rows without the report lock,
-    // so a row can change after the read above. Such a row is skipped as well.
     const { count } = await tx.syncedTransaction.updateMany({
-      where: {
-        id: { in: ids },
-        userId,
-        OR: [{ userCategoryOverride: null }, { userCategoryOverride: shownCategory, categorySource: 'ai' }],
-      },
+      where: { id: { in: ids }, userId },
       data: { userCategoryOverride: category, categorySource: 'user' },
     });
     return { ok: true, updated: count, skipped: requestedIds.size - count };

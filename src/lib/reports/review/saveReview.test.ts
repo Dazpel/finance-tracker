@@ -51,8 +51,7 @@ describe('saveReview', () => {
 
   it('skips a row that no longer has the shown category', async () => {
     expect(await save({ shownCategory: 'Car', category: 'Car' })).toEqual({ ok: true, updated: 0, skipped: 1 });
-    expect(synced(1)).toEqual(amazon(1));
-    expect(fake.calls()).not.toContain('syncedTransaction.updateMany');
+    expect(synced(1)).toMatchObject(amazon(1));
   });
 
   it('saves the valid ids and skips the ones that are not in the queue', async () => {
@@ -71,7 +70,9 @@ describe('saveReview', () => {
     const ids = ['row-1', 'row-3', 'row-4', 'row-5', 'row-6', 'row-7', 'unknown'];
 
     expect(await save({ ids, category: 'Groceries' })).toEqual({ ok: true, updated: 1, skipped: 6 });
-    expect([3, 4, 5, 6, 7].map(synced)).toEqual(others);
+    expect([3, 4, 5, 6, 7].map(synced)).toMatchObject(others);
+    // Not even locked: that would have set updatedAt.
+    expect(synced(3)).toEqual(others[0]);
   });
 
   // Its bank category can still change to a card payment, which a saved answer would override.
@@ -79,26 +80,27 @@ describe('saveReview', () => {
     Object.assign(synced(1)!, { pending: true });
 
     expect(await save()).toEqual({ ok: true, updated: 0, skipped: 1 });
-    expect(synced(1)).toEqual(amazon(1, { pending: true }));
+    expect(synced(1)).toMatchObject(amazon(1, { pending: true }));
   });
 
-  // The AI categorizer and correction spreading can write rows without the report lock.
+  // Other writers do not take the report lock. The fake does not model row locks, so this
+  // lets the other change commit while the first write to the rows waits for it.
   it.each([
-    ['the AI', { userCategoryOverride: null, categorySource: null }, 'ai'],
-    ['a spread correction', {}, 'lookup'],
-  ])('skips a row that %s gave another category after it was read', async (_label, before, categorySource) => {
-    Object.assign(synced(1)!, before);
-    const change = { userCategoryOverride: 'Groceries', categorySource };
+    ['the AI gave another category', { userCategoryOverride: 'Groceries', categorySource: 'ai' }],
+    ['a spread correction changed', { userCategoryOverride: 'Groceries', categorySource: 'lookup' }],
+    ['the bank now calls a card payment', { category: ['Payment', 'Credit Card'] }],
+    ['the bank moved to another month', { date: '2025-12-01' }],
+  ])('skips a row that %s while the save waited for it', async (_label, change) => {
+    Object.assign(synced(1)!, { userCategoryOverride: null, categorySource: null });
     const { syncedTransaction } = prismaModule.default;
-    const findMany = syncedTransaction.findMany;
-    vi.spyOn(syncedTransaction, 'findMany').mockImplementationOnce(((args: Parameters<typeof findMany>[0]) =>
-      findMany(args).then((rows) => {
-        Object.assign(synced(1)!, change);
-        return rows;
-      })) as typeof findMany);
+    const updateMany = syncedTransaction.updateMany;
+    vi.spyOn(syncedTransaction, 'updateMany').mockImplementationOnce(((args: Parameters<typeof updateMany>[0]) => {
+      Object.assign(synced(1)!, change);
+      return updateMany(args);
+    }) as unknown as typeof updateMany);
 
     expect(await save({ ids: ['row-1', 'row-2'] })).toEqual({ ok: true, updated: 1, skipped: 1 });
-    expect(synced(1)).toMatchObject(change);
+    expect(synced(1)).toMatchObject({ userCategoryOverride: null, categorySource: null, ...change });
     expect(synced(2)).toMatchObject({ userCategoryOverride: 'Shopping', categorySource: 'user' });
   });
 
@@ -106,12 +108,13 @@ describe('saveReview', () => {
     expect(await save({ ids: ['row-1', 'row-1', 'nope', 'nope'] })).toEqual({ ok: true, updated: 1, skipped: 1 });
   });
 
-  it('takes the report lock before it reads and writes the rows', async () => {
+  it('locks the report, then the rows, before it reads and writes them', async () => {
     await save();
     const calls = fake.calls();
 
     expect(calls.slice(calls.indexOf('BEGIN') + 1)).toEqual([
       'report.updateMany',
+      'syncedTransaction.updateMany',
       'syncedTransaction.findMany',
       'syncedTransaction.updateMany',
     ]);

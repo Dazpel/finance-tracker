@@ -13,6 +13,7 @@ import {
 } from "@heroui/react";
 import PlaidButton from "@components/PlaidButton/PlaidButton";
 import { useToast } from "@hooks/useToast";
+import RefillDetails from "./RefillDetails";
 import { fetchItemStatus, syncNow } from "./_utils/api";
 import { columns } from "./_utils/constants";
 import {
@@ -187,6 +188,7 @@ export default function PlaidStatusPage() {
           </TableBody>
         </Table>
       )}
+      {items && items.length > 0 && <RefillDetails connections={items} />}
     </div>
   );
 }

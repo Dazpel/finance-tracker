@@ -1,4 +1,5 @@
 import { PrismaClient, ReportStatus, ReportType } from "@generated/prisma/client";
+import { deleteUnreferencedDetails } from "@lib/plaid/details/cleanup";
 import { REPORT_CHANGED } from "@lib/reports/constants";
 import { monthDateRange } from "@lib/reports/draftReport";
 import { recomputeFrozenReportTotals } from "@lib/reports/recomputeFrozenReportTotals";
@@ -342,7 +343,7 @@ export const deleteReport = async (
   };
 
   try {
-    await prisma.report.delete({
+    const { userId } = await prisma.report.delete({
       where: {
         id: reportId,
         AND: {
@@ -351,7 +352,12 @@ export const deleteReport = async (
           },
         },
       },
+      select: { userId: true },
     });
+
+    await deleteUnreferencedDetails(userId).catch((error) =>
+      console.error("[deleteReport] details cleanup failed for user=%s report=%s:", userId, reportId, error)
+    );
 
     response = {
       success: true,
@@ -434,6 +440,13 @@ export const updateReport = async (
       },
       { timeout: 30000 }
     );
+
+    // Only the save of an approved report deletes rows.
+    if (isApproved) {
+      await deleteUnreferencedDetails(user.id).catch((error) =>
+        console.error("[updateReport] details cleanup failed for user=%s report=%s:", user.id, reportId, error)
+      );
+    }
 
     return { success: true };
   } catch (error) {

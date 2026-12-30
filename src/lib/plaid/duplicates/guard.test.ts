@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@generated/prisma/client';
 
+type FailingWrite = 'upsert' | 'syncedDelete' | 'detailCreate' | 'detailDelete';
 type Row = Record<string, unknown> & { transaction_id: string; userSoftDeleted: boolean };
 
 const { state, transactionsSync } = vi.hoisted(() => ({
-  state: { rows: [] as Row[], institutionName: '', lastSyncAt: null as Date | null, failNextDelete: false },
+  state: {
+    rows: [] as Row[],
+    details: [] as Row[],
+    reportRows: [] as Row[],
+    institutionName: '',
+    lastSyncAt: null as Date | null,
+    failNext: null as FailingWrite | null,
+  },
   transactionsSync: vi.fn(),
 }));
 
@@ -23,6 +32,11 @@ vi.mock('@lib/prisma/prismaClient', () => {
     then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
       Promise.resolve().then(run).then(resolve, reject),
   });
+  const failIfAsked = (write: FailingWrite) => {
+    if (state.failNext !== write) return;
+    state.failNext = null;
+    throw new Error('database down');
+  };
   return {
     default: {
       plaidAccount: {
@@ -43,13 +57,11 @@ vi.mock('@lib/prisma/prismaClient', () => {
           lazy(() => state.rows.filter((row) => matches(row, where)).forEach((row) => update(row, data))),
         deleteMany: ({ where }: { where: Where }) =>
           lazy(() => {
-            if (state.failNextDelete) {
-              state.failNextDelete = false;
-              throw new Error('database down');
-            }
+            failIfAsked('syncedDelete');
             state.rows = state.rows.filter((row) => !matches(row, where));
           }),
         upsert: (args: { where: Record<string, Where>; create: Row; update: object }) => lazy(() => {
+          failIfAsked('upsert');
           const existing = state.rows.find((row) => matches(row, args.where.transaction_id_plaidAccountId));
           if (existing) return update(existing, args.update);
           const defaults = {
@@ -64,13 +76,38 @@ vi.mock('@lib/prisma/prismaClient', () => {
           return state.rows.push(Object.assign(defaults, args.create, { id }));
         }),
       },
+      plaidTransactionDetail: {
+        deleteMany: ({ where }: { where: Where }) =>
+          lazy(() => {
+            state.details = state.details.filter((row) => !matches(row, where));
+          }),
+        createMany: ({ data }: { data: Row[] }) =>
+          lazy(() => {
+            failIfAsked('detailCreate');
+            state.details.push(...data);
+          }),
+      },
+      // Stands in for the one raw statement of the sync, removeDetailsOp. Its SQL text is checked
+      // in ../details/syncWrites.test.ts; here only its parameters are read: the user, then the ids.
+      $executeRaw: (strings: TemplateStringsArray, ...parameters: unknown[]) =>
+        lazy(() => {
+          failIfAsked('detailDelete');
+          const [userId, ...ids] = Prisma.sql(strings, ...parameters).values;
+          const isUsed = ({ transaction_id }: Row) =>
+            [...state.rows, ...state.reportRows].some((row) => matches(row, { userId, transaction_id }));
+          state.details = state.details.filter(
+            (row) => !matches(row, { userId, transaction_id: { in: ids } }) || isUsed(row)
+          );
+        }),
       // All or nothing.
       $transaction: async (operations: PromiseLike<unknown>[]) => {
         const before = state.rows.map((row) => ({ ...row }));
+        const detailsBefore = state.details.map((row) => ({ ...row }));
         try {
           for (const operation of operations) await operation;
         } catch (error) {
           state.rows = before;
+          state.details = detailsBefore;
           throw error;
         }
       },
@@ -78,6 +115,7 @@ vi.mock('@lib/prisma/prismaClient', () => {
   };
 });
 
+import prisma from '@lib/prisma/prismaClient';
 import { syncTransactionsForAccount } from '../syncTransactions';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -120,7 +158,14 @@ const find = (id: string) => state.rows.find((row) => row.transaction_id === id)
 beforeEach(() => {
   vi.useFakeTimers();
   transactionsSync.mockReset();
-  Object.assign(state, { rows: [], institutionName: 'Coinbase One Card', lastSyncAt: null, failNextDelete: false });
+  Object.assign(state, {
+    rows: [],
+    details: [],
+    reportRows: [],
+    institutionName: 'Coinbase One Card',
+    lastSyncAt: null,
+    failNext: null,
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -301,7 +346,7 @@ describe('late copy guard', () => {
     const [first2, late2] = [purchase('first-2', '2026-12-13', linked), purchase('late-2', '2026-12-14')];
     await syncOn('2026-12-14', { added: [first, first2] });
     await syncOn('2026-12-28', { added: [late, late2] });
-    state.failNextDelete = true;
+    state.failNext = 'syncedDelete';
     await expect(syncOn('2027-01-10', { removed: ['first'] })).rejects.toThrow('database down');
     expect(visible()).toHaveLength(2);
     await syncOn('2027-01-10', { removed: ['first'] });
@@ -373,4 +418,61 @@ describe('late copy guard', () => {
       expect(visible()).toEqual(['late-2']);
     });
   });
+});
+
+// Here because this file already runs the real sync on an in-memory table.
+describe('transaction details in the sync', () => {
+  const details = () => state.details.map((row) => [row.transaction_id, row.website]);
+
+  it('saves details for added and modified transactions', async () => {
+    await syncOn('2026-12-14', { added: [{ ...first, website: 'old.test' }] });
+    await syncOn('2026-12-15', { added: [late], modified: [{ ...first, website: 'new.test' }] });
+    expect(details()).toEqual([
+      ['late', null],
+      ['first', 'new.test'],
+    ]);
+  });
+
+  it('removes the details of a removed transaction unless a report still holds it', async () => {
+    await syncOn('2026-12-14', { added: [first, late] });
+    state.reportRows = [
+      { userId: 'user-1', transaction_id: 'first', userSoftDeleted: false },
+      // Another user's report must not keep it.
+      { userId: 'user-2', transaction_id: 'late', userSoftDeleted: false },
+    ];
+    await syncOn('2026-12-15', { removed: ['first', 'late'] });
+    expect(state.rows).toEqual([]);
+    expect(details()).toEqual([['first', null]]);
+  });
+
+  it('keeps the details when a report is approved right before the removal', async () => {
+    await syncOn('2026-12-14', { added: [first] });
+    const { $transaction } = prisma;
+    vi.spyOn(prisma, '$transaction').mockImplementationOnce((operations) => {
+      state.reportRows = [{ userId: 'user-1', transaction_id: 'first', userSoftDeleted: false }];
+      return $transaction(operations);
+    });
+    await syncOn('2026-12-15', { removed: ['first'] });
+    expect(state.rows).toEqual([]);
+    expect(details()).toEqual([['first', null]]);
+  });
+
+  // The rows and their details are saved in one transaction, whichever write fails.
+  it.each(['upsert', 'detailCreate'] as const)('saves neither rows nor details when the %s fails', async (write) => {
+    state.failNext = write;
+    await expect(syncOn('2026-12-14', { added: [first, late] })).rejects.toThrow('database down');
+    expect(state.rows).toEqual([]);
+    expect(details()).toEqual([]);
+  });
+
+  it.each(['syncedDelete', 'detailDelete'] as const)(
+    'removes neither rows nor details when the %s fails',
+    async (write) => {
+      await syncOn('2026-12-14', { added: [first] });
+      state.failNext = write;
+      await expect(syncOn('2026-12-15', { removed: ['first'] })).rejects.toThrow('database down');
+      expect(visible()).toHaveLength(1);
+      expect(details()).toEqual([['first', null]]);
+    }
+  );
 });

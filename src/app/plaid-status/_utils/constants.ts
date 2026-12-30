@@ -1,3 +1,4 @@
+import type { FillField } from "@lib/plaid/details/types";
 import type { PairVerdict } from "@lib/plaid/duplicates/types";
 
 export const columns = [
@@ -36,4 +37,18 @@ export const verdictInfo: Record<PairVerdict, { label: string; color: "danger" |
   onlyOriginal: { label: "Only the first copy", color: "warning" },
   onlyLateCopy: { label: "Only the late copy", color: "warning" },
   neither: { label: "Neither copy", color: "default" },
+};
+
+// Below this share of matched transactions the stored ids are in doubt, so filling is not offered.
+export const MIN_MATCH_RATE = 0.9;
+
+export const fillFieldLabels: Record<FillField, string> = {
+  logo: "Logo",
+  website: "Website",
+  location: "Location",
+  coordinates: "Coordinates",
+  clockTime: "Time of day",
+  paymentChannel: "Payment channel",
+  counterparties: "Counterparties",
+  detailedCategory: "Detailed category",
 };

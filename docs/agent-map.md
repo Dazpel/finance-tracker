@@ -39,6 +39,7 @@ Task → file routing for MoneyEye. Find the closest existing pattern before inv
 
 ### Change Plaid integration
 - `src/lib/plaid/` and `src/app/api/plaid/`.
+- Transaction details: `src/lib/plaid/details/` (mapping, sync writes, refill, cleanup). The mobile route `src/app/api/mobile/transactions/details/` reads the `PlaidTransactionDetail` table.
 
 ## Golden examples (copy these patterns)
 

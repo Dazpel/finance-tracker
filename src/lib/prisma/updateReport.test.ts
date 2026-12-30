@@ -5,6 +5,7 @@ import { REPORT_ID, reportRow, syncedRow, USER_ID } from '@lib/reports/testing/f
 import type { LoadedReport, ReportTransactionInput } from '@lib/validation/reportSchemas';
 
 vi.mock('@lib/prisma/prismaClient', () => ({ default: {} }));
+vi.mock('@lib/plaid/details/cleanup', () => ({ deleteUnreferencedDetails: async () => undefined }));
 
 import { updateReport } from './prismaFunctions';
 

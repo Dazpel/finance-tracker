@@ -11,6 +11,7 @@ import {
   rememberPendingRows,
 } from "./carryover/helpers";
 import type { CarriedFields } from "./carryover/types";
+import { removeDetailsOp, replaceDetailOps } from "./details/syncWrites";
 import { planLateCopies, planLateCopyRestore } from "./duplicates/guard";
 import { isGuardActive } from "./duplicates/helpers";
 import type { LateCopyRun } from "./duplicates/types";
@@ -275,7 +276,7 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
 
     // update payload deliberately excludes every user-intent field (see
     // ./carryover/types) so Plaid MODIFIED cannot overwrite user edits.
-    const upsertOps = [...added, ...modified].map((t) => {
+    const upsertOp = (t: Transaction) => {
       const data = mapTransaction(t, account.userId, account.id);
       const carried = t.pending_transaction_id
         ? carriedByPendingId.get(t.pending_transaction_id)
@@ -294,18 +295,21 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
         create: createData,
         update: data,
       });
-    });
+    };
 
     const removeIds = removed
       .map((r) => r.transaction_id)
       .filter((id): id is string => Boolean(id));
 
-    for (const group of chunk(upsertOps, UPSERT_CHUNK_SIZE)) {
+    for (const group of chunk([...added, ...modified], UPSERT_CHUNK_SIZE)) {
       // Backlog batches of up to UPSERT_CHUNK_SIZE upserts can exceed Prisma's
       // 5s default interactive-transaction timeout under pooled-connection
       // latency (the sync cron processes exactly these large dormant backlogs).
       // Raise the ceiling so a big first sync commits instead of rolling back.
-      await prisma.$transaction(group, { timeout: 20_000, maxWait: 5_000 });
+      await prisma.$transaction(
+        [...group.map(upsertOp), ...replaceDetailOps(group, account.userId)],
+        { timeout: 20_000, maxWait: 5_000 }
+      );
     }
 
     if (removeIds.length) {
@@ -333,7 +337,8 @@ const runSync = async (account: AccountWithCursor): Promise<SyncResult> => {
             transaction_id: { in: removeIds },
           },
         }),
-      ]);
+        removeDetailsOp(account.userId, removeIds),
+      ], { timeout: 20_000, maxWait: 5_000 });
     }
 
     await prisma.plaidCursor.upsert({

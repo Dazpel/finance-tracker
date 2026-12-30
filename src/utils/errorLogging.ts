@@ -8,8 +8,15 @@ type AxiosLikeError = {
   response?: { status?: number; data?: unknown };
 };
 
+// The message of a Prisma validation error holds the whole arguments: names, amounts and the
+// raw Plaid object. It has no error code, so the name is all that is safe to keep.
+const PRISMA_VALIDATION_ERROR = 'PrismaClientValidationError';
+
 export const toLoggableError = (error: unknown): unknown => {
   if (typeof error !== 'object' || error === null) return error;
+
+  const { name } = error as { name?: unknown };
+  if (name === PRISMA_VALIDATION_ERROR) return { name };
 
   const axiosLike = error as AxiosLikeError;
   if (!axiosLike.isAxiosError && !('config' in axiosLike)) return error;

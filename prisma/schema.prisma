@@ -16,19 +16,20 @@ datasource db {
 }
 
 model User {
-  id                    String                 @id @default(uuid())
-  email                 String                 @unique
-  accounts              PlaidAccount[]
-  reports               Report[]
-  recurringReports      RecurringReport[]
-  transactions          Transaction[]
-  recurringTransactions RecurringTransaction[]
-  syncedTransactions    SyncedTransaction[]
-  notes                 Note[]
-  authorized            Boolean                @default(false)
-  expenseThreshold      ExpenseThreshold?
-  notificationLogs      NotificationLog[]
-  pushTokens            PushToken[]
+  id                      String                   @id @default(uuid())
+  email                   String                   @unique
+  accounts                PlaidAccount[]
+  reports                 Report[]
+  recurringReports        RecurringReport[]
+  transactions            Transaction[]
+  recurringTransactions   RecurringTransaction[]
+  syncedTransactions      SyncedTransaction[]
+  plaidTransactionDetails PlaidTransactionDetail[]
+  notes                   Note[]
+  authorized              Boolean                  @default(false)
+  expenseThreshold        ExpenseThreshold?
+  notificationLogs        NotificationLog[]
+  pushTokens              PushToken[]
 }
 
 model PlaidAccount {
@@ -141,6 +142,7 @@ model Transaction {
   createdAt      DateTime @default(now())
 
   @@index([userId, date])
+  @@index([userId, transaction_id])
   @@index([reportId])
 }
 
@@ -192,6 +194,47 @@ model SyncedTransaction {
   @@index([transaction_id])
   @@index([pending_transaction_id])
   @@index([userCategoryOverride, userSoftDeleted, createdAt])
+}
+
+// Everything else Plaid sends about a transaction, for both SyncedTransaction and the
+// Transaction rows of reports. Joined by Plaid's transaction_id, with no foreign key: a detail
+// row must outlive the synced row while a report row still uses it.
+model PlaidTransactionDetail {
+  id                       String   @id @default(uuid())
+  userId                   String
+  user                     User     @relation(fields: [userId], references: [id])
+  transaction_id           String
+  merchant_name            String?
+  original_description     String?
+  authorized_date          String?
+  authorized_datetime      DateTime?
+  datetime                 DateTime?
+  logo_url                 String?
+  website                  String?
+  merchant_entity_id       String?
+  merchant_category_code   String?
+  payment_channel          String?
+  transaction_code         String?
+  check_number             String?
+  iso_currency_code        String?
+  unofficial_currency_code String?
+  pfc_primary              String?
+  pfc_detailed             String?
+  pfc_confidence_level     String?
+  pfc_version              String?
+  pfc_icon_url             String?
+  payment_reference_number String?
+  payment_method           String?
+  payment_processor        String?
+  location                 Json?
+  counterparties           Json?
+  // The whole Plaid transaction, without counterparty account numbers. Never returned by a route.
+  raw                      Json
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@unique([userId, transaction_id])
+  @@index([userId, merchant_entity_id])
 }
 
 // Plaid cursor for incremental transaction sync. One per PlaidAccount, cascades on account removal.

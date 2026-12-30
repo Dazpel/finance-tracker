@@ -13,6 +13,7 @@
 - **User** — accounts with `authorized` whitelist flag.
 - **PlaidAccount** — connected bank accounts via Plaid.
 - **Transaction** — individual financial transactions.
+- **PlaidTransactionDetail** — extra Plaid details of a transaction, keyed by `(userId, transaction_id)`.
 - **Report** / **RecurringReport** — monthly/annual and recurring categorized spending.
 - **RecurringTransaction** — recurring income/expenses.
 - **Note** — user notes/annotations.
@@ -25,5 +26,6 @@
 
 - **Staging column naming:** staging columns are `<entityName>Uuid` (e.g. `reportUuid`, `plaidAccountUuid`); a bare `id` maps to `uuid`.
 - RLS posture for the `public` schema is security-critical — see `src/app/api/mobile/CLAUDE.md` before changing roles, policies, or adding new public tables.
+- **`PlaidTransactionDetail` has no foreign key to transactions:** code that deletes a user's last row with some `transaction_id` from `SyncedTransaction` or `Transaction` must call `deleteUnreferencedDetails` (`src/lib/plaid/details/cleanup.ts`) afterwards. Two exceptions: the sync deletes details inside its own removal transaction (`removeDetailsOp`), and merging reports needs neither, because one row per `transaction_id` stays.
 - **Plaid tokens are encrypted:** save `PlaidAccount.accessToken` with `encryptSecret` and read it with `decryptSecret` (`src/lib/crypto/`). The key is `PLAID_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`); if it is lost, the rows must be deleted in the database and every bank linked again. Every environment that shares a database needs the same key.
 - **No grants for `anon` / `authenticated`** on `public` tables. New tables get none by default when created by a migration. New functions do: revoke `EXECUTE` from `PUBLIC` too.

@@ -79,13 +79,16 @@ export async function POST(request: Request) {
     });
 
     if (users.length === 0) {
-      return NextResponse.json({ status: 200 });
+      return NextResponse.json({ sent: 0, failed: 0 });
     }
 
     const now = new Date();
     const month = now.getUTCMonth() + 1;
     const year = now.getUTCFullYear();
     const periodLabel = buildPeriodLabel(month, year);
+    const runDate = now.toISOString().slice(0, 10);
+    let sent = 0;
+    let failed = 0;
 
     for (const user of users) {
       const report = await prisma.report.findFirst({
@@ -114,17 +117,23 @@ export async function POST(request: Request) {
       );
       const breakdown = formatToDefaultCategories(categorySubset);
 
-      await sendWeeklyReportEmail(
+      const delivered = await sendWeeklyReportEmail(
         user.email,
         breakdown,
         // Stored negative; spending is positive, or negative for a net refund.
         -report.expenses,
         Math.abs(report.revenue),
-        periodLabel
+        periodLabel,
+        `weekly-report/${user.id}/${runDate}`
       );
+      if (delivered) {
+        sent += 1;
+      } else {
+        failed += 1;
+      }
     }
 
-    return NextResponse.json({ status: 200 });
+    return NextResponse.json({ sent, failed }, { status: failed > 0 ? 500 : 200 });
   } catch (error) {
     console.error(error);
     return NextResponse.json({ status: 500 }, { status: 500 });

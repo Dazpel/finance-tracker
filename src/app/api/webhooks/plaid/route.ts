@@ -23,8 +23,12 @@ const SYNC_CODES = new Set([
 export async function POST(request: Request) {
   const rawBody = await request.text();
 
-  const ok = await verifyPlaidWebhook(rawBody, request.headers);
-  if (!ok) {
+  // Plaid resends on 5xx but not on 401, so a failed key lookup must not look like a bad signature.
+  const verification = await verifyPlaidWebhook(rawBody, request.headers);
+  if (verification === "unavailable") {
+    return NextResponse.json({ error: "Verification unavailable" }, { status: 503 });
+  }
+  if (verification === "invalid") {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -54,33 +58,35 @@ export async function POST(request: Request) {
     }
 
     const { id: accountId, userId } = account;
-    after(async () => {
-      try {
-        const result = await syncTransactionsForAccount(accountId);
-        if (result.skipped) {
-          console.log(
-            `Plaid sync [${webhook_code}] account=${accountId} skipped (lock held)`
-          );
-        } else {
-          console.log(
-            `Plaid sync [${webhook_code}] account=${accountId} pages=${result.pages} +${result.added} ~${result.modified} -${result.removed}`
-          );
-        }
-      } catch (error) {
-        console.error(
-          "Plaid sync failed for account=%s code=%s:",
-          accountId,
-          webhook_code,
-          toLoggableError(error)
+    // Sync before answering: a 5xx makes Plaid resend the webhook.
+    try {
+      const result = await syncTransactionsForAccount(accountId);
+      if (result.skipped) {
+        console.log(
+          `Plaid sync [${webhook_code}] account=${accountId} skipped (lock held)`
         );
-        return;
+        return NextResponse.json({ error: "Sync already running" }, { status: 503 });
       }
-      // Run AFTER the sync (which already called upsertCurrentMonthDraftReport).
-      // Lives here, not inside draftReport.ts, so the notifications module
-      // never enters draftReport's import graph — keeps the email SDK and
-      // React Email components out of the client bundle (utils/functions.ts →
-      // NextAuth options → prismaFunctions → draftReport is reachable from
-      // client components).
+      console.log(
+        `Plaid sync [${webhook_code}] account=${accountId} pages=${result.pages} +${result.added} ~${result.modified} -${result.removed}`
+      );
+    } catch (error) {
+      console.error(
+        "Plaid sync failed for account=%s code=%s:",
+        accountId,
+        webhook_code,
+        toLoggableError(error)
+      );
+      return NextResponse.json({ error: "Sync failed" }, { status: 500 });
+    }
+
+    // Run AFTER the sync (which already called upsertCurrentMonthDraftReport).
+    // Lives here, not inside draftReport.ts, so the notifications module
+    // never enters draftReport's import graph — keeps the email SDK and
+    // React Email components out of the client bundle (utils/functions.ts →
+    // NextAuth options → prismaFunctions → draftReport is reachable from
+    // client components).
+    after(async () => {
       try {
         await checkThresholdsAndNotify(userId, new Date());
       } catch (err) {

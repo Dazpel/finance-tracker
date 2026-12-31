@@ -2,7 +2,8 @@ name: Sync Plaid Transactions
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    # Fallback only: Vercel Schedules (vercel.json) is the main timer.
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 # Only calls our own API; the job needs no GitHub token.

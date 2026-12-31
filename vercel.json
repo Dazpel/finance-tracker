@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "sync-plaid-transactions": {
+      "schedule": "0 * * * *",
+      "path": "/api/cronjob/sync-plaid-transactions"
+    }
+  }
+}

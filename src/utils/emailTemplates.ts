@@ -19,12 +19,9 @@ const fmtMoney = (n: number) =>
 const reportsUrl = (): string =>
   `${(process.env.NEXTAUTH_URL ?? "http://localhost:3000").replace(/\/$/, "")}/reports`;
 
-// Resend's errors for a key it has already accepted: the same key with other
-// totals, or the first request still in flight.
-const ALREADY_SENT_ERRORS = new Set([
-  "invalid_idempotent_request",
-  "concurrent_idempotent_requests",
-]);
+// Resend's error for a key it already accepted with other totals. A request still in
+// flight (concurrent_idempotent_requests) is not proof of a send, so it counts as failed.
+const ALREADY_SENT_ERROR = "invalid_idempotent_request";
 
 // Caller in src/utils/functions.ts is currently commented out; left as a stub
 // so the symbol still exists and can be re-enabled once the connection-update
@@ -68,7 +65,7 @@ export const sendWeeklyReportEmail = async (
           reportsUrl: reportsUrl(),
         }),
       }, { idempotencyKey });
-      if (error && !ALREADY_SENT_ERRORS.has(error.name)) {
+      if (error && error.name !== ALREADY_SENT_ERROR) {
         console.error("Resend error:", error);
         return false;
       }

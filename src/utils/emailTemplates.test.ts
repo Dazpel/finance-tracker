@@ -54,19 +54,19 @@ describe('sendWeeklyReportEmail', () => {
     expect(send.mock.calls[0][1]).toEqual({ idempotencyKey: KEY });
   });
 
-  it.each(['invalid_idempotent_request', 'concurrent_idempotent_requests'])(
-    'treats an already sent email as success (%s)',
+  it('treats an already sent email as success', async () => {
+    send.mockResolvedValue({ error: { name: 'invalid_idempotent_request' } });
+    expect(await sendReport()).toBe(true);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['rate_limit_exceeded', 'concurrent_idempotent_requests'])(
+    'reports a failed send when Resend returns %s',
     async (name) => {
       send.mockResolvedValue({ error: { name } });
-      expect(await sendReport()).toBe(true);
-      expect(console.error).not.toHaveBeenCalled();
+      expect(await sendReport()).toBe(false);
     }
   );
-
-  it('reports a failed send when Resend returns an error', async () => {
-    send.mockResolvedValue({ error: { name: 'rate_limit_exceeded' } });
-    expect(await sendReport()).toBe(false);
-  });
 
   it('reports a failed send when the request rejects', async () => {
     send.mockRejectedValue(new Error('network'));

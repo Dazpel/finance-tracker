@@ -7,6 +7,9 @@ import { syncTransactionsForAccount } from "@lib/plaid/syncTransactions";
 import { checkThresholdsAndNotify } from "@lib/notifications/thresholdCheck";
 import { toLoggableError } from "utils/errorLogging";
 
+// The sync runs before the reply, and a first sync can outlast the 20s project default.
+export const maxDuration = 60;
+
 type WebhookBody = {
   webhook_type?: string;
   webhook_code?: string;

@@ -41,20 +41,20 @@ const getKey = async (kid: string): Promise<JWK | null> => {
 export const verifyPlaidWebhook = async (
   rawBody: string,
   headers: Headers
-): Promise<boolean> => {
+): Promise<"valid" | "invalid" | "unavailable"> => {
   const signedJwt = headers.get("plaid-verification");
-  if (!signedJwt) return false;
+  if (!signedJwt) return "invalid";
 
   let kid: string | undefined;
   try {
     kid = decodeProtectedHeader(signedJwt).kid;
   } catch {
-    return false;
+    return "invalid";
   }
-  if (!kid || !KID_PATTERN.test(kid)) return false;
+  if (!kid || !KID_PATTERN.test(kid)) return "invalid";
 
   const jwk = await getKey(kid);
-  if (!jwk) return false;
+  if (!jwk) return "unavailable";
 
   let payload: { request_body_sha256?: string };
   try {
@@ -66,15 +66,15 @@ export const verifyPlaidWebhook = async (
     });
     payload = result.payload as { request_body_sha256?: string };
   } catch {
-    return false;
+    return "invalid";
   }
 
   const claimed = payload.request_body_sha256;
-  if (!claimed) return false;
+  if (!claimed) return "invalid";
 
   const actual = createHash("sha256").update(rawBody, "utf8").digest("hex");
   const a = Buffer.from(actual, "utf8");
   const b = Buffer.from(claimed, "utf8");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  if (a.length !== b.length) return "invalid";
+  return timingSafeEqual(a, b) ? "valid" : "invalid";
 };

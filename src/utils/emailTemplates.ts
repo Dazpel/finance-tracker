@@ -19,6 +19,10 @@ const fmtMoney = (n: number) =>
 const reportsUrl = (): string =>
   `${(process.env.NEXTAUTH_URL ?? "http://localhost:3000").replace(/\/$/, "")}/reports`;
 
+// Resend's error for a key it already accepted with other totals. A request still in
+// flight (concurrent_idempotent_requests) is not proof of a send, so it counts as failed.
+const ALREADY_SENT_ERROR = "invalid_idempotent_request";
+
 // Caller in src/utils/functions.ts is currently commented out; left as a stub
 // so the symbol still exists and can be re-enabled once the connection-update
 // React Email component is built.
@@ -30,10 +34,11 @@ export const sendWeeklyReportEmail = async (
     expenses: number,
     revenue: number,
     periodLabel: string,
-  ) => {
+    idempotencyKey: string,
+  ): Promise<boolean> => {
     if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
       console.error("sendWeeklyReportEmail: missing RESEND_API_KEY or EMAIL_FROM");
-      return;
+      return false;
     }
 
     const resend = new Resend(process.env.RESEND_API_KEY);
@@ -59,11 +64,14 @@ export const sendWeeklyReportEmail = async (
           categories,
           reportsUrl: reportsUrl(),
         }),
-      });
-      if (error) {
+      }, { idempotencyKey });
+      if (error && error.name !== ALREADY_SENT_ERROR) {
         console.error("Resend error:", error);
+        return false;
       }
+      return true;
     } catch (error) {
       console.error(error);
+      return false;
     }
   };
